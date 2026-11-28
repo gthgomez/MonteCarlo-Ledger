@@ -271,10 +271,15 @@ test("mobile navigation stays tappable at 200% text size", async ({ browser, bas
     await page.goto("/#plan");
     await expect(page.getByRole("heading", { name: "Plan", level: 1 })).toBeVisible();
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-    for (const section of ["Future", "Advanced", "Home", "Money", "Bills", "Budget", "Plan"]) {
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-      await page.getByRole("button", { name: section, exact: true }).tap();
-      await expect(page.getByRole("heading", { name: section, level: 1, exact: true })).toBeVisible();
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      for (const section of ["Future", "Advanced", "Home", "Money", "Bills", "Budget", "Plan"]) {
+        await page.getByRole("button", { name: section, exact: true }).tap();
+        await expect(page.getByRole("heading", { name: section, level: 1, exact: true })).toBeVisible();
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth), {
+          message: `${section} should fit a ${width}px viewport with enlarged text`,
+        }).toBeLessThanOrEqual(width);
+      }
     }
   } finally {
     await page.close();

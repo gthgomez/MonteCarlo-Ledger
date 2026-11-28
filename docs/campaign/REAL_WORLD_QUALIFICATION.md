@@ -36,7 +36,7 @@ The bill editor on a 390 × 844 touch-emulated viewport.
 
 Chromium 156 ran on loopback against both Next development and production builds. The production matrix used 360 × 800, 390 × 844, 412 × 915, 768 × 1024, 1440 × 900 and 1920 × 1080. The three phone sizes used touch emulation. The seven workspace sections and the design reference fit each viewport. The matrix recorded no page errors or failed requests.
 
-The 390px touch pass confirmed keyboard focus in the bill editor, Escape and focus restoration, a text alternative for planned balance events, reduced motion and all seven sections at 200% text size. Axe reported zero violations in the sampled light and dark states. Screen-reader use, installed mobile PWA behavior and physical Android hardware need separate evidence.
+The 390px touch pass confirmed keyboard focus in the bill editor, Escape and focus restoration, a text alternative for planned balance events, reduced motion and all seven sections at 200% text size. A hosted Chromium run exposed native controls stretching the Money form, so the form grids now permit each column to shrink. The touch regression covers both 390px and 360px. Axe reported zero violations in the sampled light and dark states. Screen-reader use, installed mobile PWA behavior and physical Android hardware need separate evidence.
 
 ## Synthetic journeys and independent checks
 

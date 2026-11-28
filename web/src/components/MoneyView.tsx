@@ -379,7 +379,7 @@ export function MoneyView({
         {startingBalanceCents !== null && (
           <div className="rounded-xl border border-line bg-inset p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs font-medium uppercase tracking-wide text-muted">Cash on hand today</p>
                 <p className="mt-1 break-words text-3xl font-semibold tabular-nums text-ink sm:text-4xl">
                   {formatMoney(startingBalanceCents)}
@@ -435,7 +435,7 @@ export function MoneyView({
             under “Paychecks you expect” when the money that arrived belongs to that schedule.
           </p>
         )}
-        <form onSubmit={submitRecord} className="grid gap-3 sm:grid-cols-2">
+        <form onSubmit={submitRecord} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block text-sm font-medium text-ink">
             Kind
             <select className={`${fieldClass} mt-1`} value={kind} onChange={(e) => setKind(e.target.value as "Expense" | "Income")}>
@@ -511,7 +511,7 @@ export function MoneyView({
         title="Paychecks you expect"
         lede="These dates tell the plan when money arrives. They are not the same as money you have already recorded. A recorded receipt posts actual Income and consumes only that paycheck's selected payday."
       >
-        <form onSubmit={submitIncome} className="grid gap-3 sm:grid-cols-2">
+        <form onSubmit={submitIncome} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block text-sm font-medium text-ink">
             Name
             <input
@@ -626,7 +626,7 @@ export function MoneyView({
               </div>
               {editingIncome !== null && editingIncome.id === income.id && (
                 <form aria-label={`Edit ${income.name}`} onSubmit={saveIncomeSchedule}
-                  className="grid w-full gap-3 rounded-xl border border-line bg-inset p-4 sm:col-span-2 sm:grid-cols-2">
+                  className="grid w-full grid-cols-1 gap-3 rounded-xl border border-line bg-inset p-4 sm:col-span-2 sm:grid-cols-2">
                   <label className="text-sm font-medium">
                     Paycheck name
                     <input name="name" ref={editIncomeName} className={`${fieldClass} mt-1`} defaultValue={editingIncome.name} />
@@ -690,7 +690,7 @@ export function MoneyView({
               Pick the scheduled payday this deposit belongs to. Saving posts the actual income and advances this
               schedule past the selected date. If it arrived late, keep its original payday and enter the actual receipt date below.
             </p>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block text-sm font-medium text-ink">
                 Scheduled payday
                 <input

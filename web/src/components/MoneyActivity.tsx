@@ -336,7 +336,7 @@ export function MoneyActivity({ state, asOf, onEdit, onDiscardDraft, saving, ini
       ) : (
         <>
           <div className="rounded-xl border border-line bg-inset p-3 sm:p-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_10rem_13rem]">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_10rem_13rem]">
               <label htmlFor="money-activity-search" className="block text-sm font-medium text-ink">
                 Search
                 <input
@@ -556,7 +556,7 @@ export function MoneyActivity({ state, asOf, onEdit, onDiscardDraft, saving, ini
                     date, category, or note here.
                   </Notice>
                 )}
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="block text-sm font-medium text-ink">
                     Corrected amount ($)
                     <input

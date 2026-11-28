@@ -624,7 +624,7 @@ export function PlanView({
           </li>
         ))}
       </ul>
-      <form onSubmit={submitDebt} className="grid gap-3 sm:grid-cols-2">
+      <form onSubmit={submitDebt} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-sm font-medium">
           Debt name
           <input className={`${fieldClass} mt-1`} value={debtName} onChange={(e) => setDebtName(e.target.value)} />
@@ -924,7 +924,7 @@ export function PlanView({
                   Setting money aside is modeled as a monthly payment leaving this account. It does not create a separate
                   savings balance, and it does not earn interest.
                 </p>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="text-sm font-medium">
                     Target ($)
                     <input className={`${fieldClass} mt-1`} inputMode="decimal" value={goal} onChange={(e) => setGoal(e.target.value)} />
@@ -1020,7 +1020,7 @@ export function PlanView({
                 check what your lender will accept or change.
                 </p>
                 <form className="space-y-3" onSubmit={compareExtraPayment}>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <label className="block min-w-0 text-sm font-medium">
                       One-time extra payment ($)
                       <input className={`${fieldClass} mt-1`} inputMode="decimal" value={paymentDollars}

@@ -279,7 +279,11 @@ html { scroll-padding-block: 1rem 7rem; }
   background: var(--surface);
 }
 
-.workspace-field { border-color: var(--control-line); }
+.workspace-field {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  border-color: var(--control-line);
+}
 
 .home-sample {
   display: flex;

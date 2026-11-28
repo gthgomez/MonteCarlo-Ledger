@@ -559,7 +559,7 @@ export function BillsView({
         ) : (
           <ul className="divide-y divide-line">
             {upcoming.map((event, index) => (
-              <li key={`${event.date}-${event.name}-${index}`} className="grid gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)]">
+              <li key={`${event.date}-${event.name}-${index}`} className="grid min-w-0 grid-cols-1 gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)]">
                 <div className="min-w-0">
                   <p className="break-words font-medium">{event.name}</p>
                   <p className="text-muted">
@@ -590,7 +590,7 @@ export function BillsView({
         >
           <ul className="divide-y divide-line">
             {debtMinimums.map((minimum, index) => (
-              <li key={`${minimum.liability_id}-${minimum.date}-${index}`} className="grid gap-1 py-3 text-sm sm:grid-cols-[1fr_auto]">
+              <li key={`${minimum.liability_id}-${minimum.date}-${index}`} className="grid min-w-0 grid-cols-1 gap-1 py-3 text-sm sm:grid-cols-[1fr_auto]">
                 <div>
                   <p className="font-medium">{minimum.name}</p>
                   <p className="text-muted">
@@ -619,7 +619,7 @@ export function BillsView({
           <ul className="mt-2 divide-y divide-line">
             {paidHistory.map(({ entry, payment, expense }) => (
               <li key={paymentOccurrenceKey(entry.payment_id, entry.original_due_date ?? entry.due_date)}
-                className="grid gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
+                className="grid min-w-0 grid-cols-1 gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
                 <div className="min-w-0">
                   <p className="break-words font-semibold">{payment?.name ?? "Archived bill"}</p>
                   <p className="text-muted">Due {formatDateLabel(entry.due_date)} · Marked paid</p>
@@ -634,7 +634,7 @@ export function BillsView({
       </details>
 
       <Panel title="Manage bills" lede="Add a bill or subscription, or choose Edit to correct a bill in your plan.">
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
+        <form onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="text-sm font-medium sm:col-span-2">
             Bill name
             <input
@@ -780,10 +780,10 @@ export function BillsView({
                 const choice = linkChoices[key] ?? "";
                 const dueLabel = formatDateLabel(dueDate);
                 return (
-                  <li key={key} aria-label={`${payment.name} due ${dueLabel}`} className="grid gap-2 py-3 text-sm">
+                  <li key={key} aria-label={`${payment.name} due ${dueLabel}`} className="grid min-w-0 grid-cols-1 gap-2 py-3 text-sm">
                     <span>{payment.name} · due {dueLabel} · {formatMoney(amountCents)}</span>
                     {isUnresolved && (
-                      <fieldset className="grid gap-2 rounded-lg border border-line p-3">
+                      <fieldset className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-line p-3">
                         <legend className="px-1 font-medium">What happened to this bill?</legend>
                         <p className="text-muted">
                            No linked bill record exists for this bill. That does not prove no payment was
@@ -1029,7 +1029,7 @@ export function BillsView({
                     const slotLabel = `${draft.name}, original slot ${formatDateLabel(draft.slotDate)}`;
                     const missingPayment = !paymentIds.has(String(draft.paymentId));
                     return (
-                      <li key={key} aria-label={`Kept move for ${slotLabel}`} className="grid gap-2 py-3 text-sm">
+                      <li key={key} aria-label={`Kept move for ${slotLabel}`} className="grid min-w-0 grid-cols-1 gap-2 py-3 text-sm">
                         <span>
                           {draft.name} · original slot {formatDateLabel(draft.slotDate)} ({draft.slotDate}) ·{" "}
                           {formatMoney(draft.amountCents)}
@@ -1084,7 +1084,7 @@ export function BillsView({
                       draft.treatment === "paid" &&
                       draft.transactionDate !== null;
                     return (
-                      <li key={key} aria-label={`Kept payment for ${slotLabel}`} className="grid gap-2 py-3 text-sm">
+                      <li key={key} aria-label={`Kept payment for ${slotLabel}`} className="grid min-w-0 grid-cols-1 gap-2 py-3 text-sm">
                         <span>
                           {draft.name} · original slot {formatDateLabel(draft.slotDate)} ({draft.slotDate}) ·{" "}
                           {formatMoney(draft.amountCents)}
