@@ -15,6 +15,7 @@ import {
   linkPostedExpenseToPastBill as linkPostedExpenseToPastOneTimeBill,
   markBillOccurrencePaid,
   markPastBillPaidWithoutExpense as markPastOneTimeBillPaidWithoutExpense,
+  markUpcomingBillPaidWithoutExpense,
   moveBillOccurrence,
   parseDollarsToCents,
   postedExpenseMatchesForPastBill as postedExpenseMatchesForPastOneTimeBill,
@@ -22,6 +23,7 @@ import {
   recordCashflow,
   recordPaydayReceipt,
   removePayment,
+  reopenBillWithoutExpense,
 } from "../ledger-edits";
 import { SAMPLE_LEDGER_STATE, type LedgerState } from "../types";
 import { transactionSumCents } from "../present";
@@ -562,6 +564,25 @@ test("a payment already reflected in starting cash is marked paid without a new 
   assert.equal(retry.state.transactions.length, 1);
   assert.equal(retry.state.bill_occurrences.length, 1);
   assert.deepEqual(retry.state.transactions, before.transactions);
+});
+
+test("reopening an already-reflected bill preserves a moved slot and its exact amount", () => {
+  const state: LedgerState = {
+    ...pastOneTimeState(),
+    version: "2.3",
+    bill_occurrences: [{
+      id: "moved", payment_id: "repair", due_date: "2026-11-20", original_due_date: "2026-11-09",
+      is_user_modified: true, amount_cents: 40_000, paid: false,
+    }],
+  };
+  const marked = markUpcomingBillPaidWithoutExpense(state, "repair", "2026-11-09", AS_OF);
+  assert.ok(marked.ok);
+  assert.deepEqual(marked.state.bill_occurrences, [{ ...state.bill_occurrences[0], paid: true }]);
+  assert.equal(marked.state.current_balance_cents, state.current_balance_cents);
+  const reopened = reopenBillWithoutExpense(marked.state, "repair", "2026-11-09");
+  assert.ok(reopened.ok);
+  assert.deepEqual(reopened.state.bill_occurrences, state.bill_occurrences);
+  assert.deepEqual(reopened.state.transactions, state.transactions);
 });
 
 test("marking a payment reflected fails closed outside unresolved past one-time slots", () => {

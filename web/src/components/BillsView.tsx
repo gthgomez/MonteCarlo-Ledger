@@ -12,10 +12,12 @@ import {
   linkPostedExpenseToPastBill,
   markBillOccurrencePaid,
   markPastBillPaidWithoutExpense,
+  markUpcomingBillPaidWithoutExpense,
   moveBillOccurrence,
   parseDollarsToCents,
   postedExpenseMatchesForPastBill,
   removePayment,
+  reopenBillWithoutExpense,
   type EditResult,
 } from "@/lib/ledger-edits";
 import { formatDollarsInput, formatMoney } from "@/lib/money-format";
@@ -226,6 +228,8 @@ export function BillsView({
   // One unsaved settlement attempt per slot, including ordinary Mark paid with
   // no typed values, so a failure still has a guard and a visible exact date.
   const [settlementDrafts, setSettlementDrafts] = useState<Record<string, SettlementDraft>>({});
+  const [postingDates, setPostingDates] = useState<Record<string, string>>({});
+  const historySummary = useRef<HTMLElement>(null);
   const [settlingKey, setSettlingKey] = useState<string | null>(null);
   const [linkChoices, setLinkChoices] = useState<Record<string, string>>({});
   const [confirmNewExpense, setConfirmNewExpense] = useState<Record<string, boolean>>({});
@@ -296,6 +300,7 @@ export function BillsView({
 
   function cancelSettlement(key: string) {
     setSettlementDrafts((current) => withoutDraft(current, key));
+    setPostingDates((current) => withoutDraft(current, key));
     // Cancelling an attempt cannot authorize a fresh debit with a different date.
     setConfirmNewExpense((current) => withoutDraft(current, key));
     onDiscardDraft(`bills:settlement:${key}`);
@@ -307,15 +312,17 @@ export function BillsView({
     key: string,
     treatment: SettlementDraft["treatment"],
     amountCents: number,
+    postingDate = asOf,
   ): SettlementDraft {
     return {
       paymentId: payment.id as number | string,
       name: payment.name,
       amountCents,
       slotDate,
-      // A retry keeps the first attempt's posting day; only a new attempt uses today.
-      transactionDate: settlementDrafts[key]?.transactionDate
-        ?? (treatment === "paid" || treatment === "new" ? asOf : null),
+      // A retry keeps the first attempt's posting day.
+      transactionDate: treatment === "paid" || treatment === "new"
+        ? settlementDrafts[key]?.transactionDate ?? postingDate
+        : null,
       treatment,
     };
   }
@@ -385,13 +392,32 @@ export function BillsView({
   }
 
   function buildBillExpense(draft: SettlementDraft): EditResult {
-    if (draft.transactionDate === null) return { ok: false, error: "No posting date was selected for this expense." };
+    if (draft.transactionDate === null || !isIsoDate(draft.transactionDate) || draft.transactionDate > asOf) {
+      return { ok: false, error: "Enter a payment date on or before today." };
+    }
     return markBillOccurrencePaid(state, draft.paymentId, draft.slotDate, draft.transactionDate);
   }
 
   function retrySettlement(draft: SettlementDraft) {
     const key = paymentOccurrenceKey(draft.paymentId, draft.slotDate);
     void settleRow(key, draft, buildBillExpense);
+  }
+
+  function postingDateField(key: string) {
+    const attemptedDate = settlementDrafts[key]?.transactionDate;
+    return (
+      <label className="grid min-w-0 grid-cols-1 gap-1 font-medium">
+        Date you paid
+        <input
+          className={fieldClass}
+          type="date"
+          max={asOf}
+          value={attemptedDate ?? postingDates[key] ?? asOf}
+          disabled={attemptedDate != null}
+          onChange={(event) => setPostingDates((current) => ({ ...current, [key]: event.target.value }))}
+        />
+      </label>
+    );
   }
 
   async function saveOccurrenceAmount(event: React.FormEvent<HTMLFormElement>, payment: PaymentItem, slotDate: string) {
@@ -607,7 +633,7 @@ export function BillsView({
       )}
 
       <details className="workspace-panel group">
-        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 font-semibold [&::-webkit-details-marker]:hidden">
+        <summary ref={historySummary} className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 font-semibold [&::-webkit-details-marker]:hidden">
           <span>Payment history</span>
           <span className="flex items-center gap-2 text-sm font-normal text-muted">
             {paidHistory.length} marked paid <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
@@ -624,9 +650,28 @@ export function BillsView({
                   <p className="break-words font-semibold">{payment?.name ?? "Archived bill"}</p>
                   <p className="text-muted">Due {formatDateLabel(entry.due_date)} · Marked paid</p>
                 </div>
-                <p className="min-w-0 break-words tabular-nums sm:text-right">
-                  {expense ? `${formatMoney(expense.amount_cents)} on ${formatDateLabel(expense.date)}` : "No linked expense"}
-                </p>
+                <div className="min-w-0 break-words tabular-nums sm:text-right">
+                  {expense ? (
+                    <p>{formatMoney(expense.amount_cents)} on {formatDateLabel(expense.date)}</p>
+                  ) : (
+                    <>
+                      <p>No linked expense</p>
+                      <Button
+                        type="button"
+                        variant="quiet"
+                        aria-label={`Reopen payment for ${payment?.name ?? "archived bill"}`}
+                        onClick={async () => {
+                          const slotDate = entry.original_due_date ?? entry.due_date;
+                          if ((await onEdit(reopenBillWithoutExpense(state, entry.payment_id, slotDate))).ok) {
+                            historySummary.current?.focus();
+                          }
+                        }}
+                      >
+                        Reopen payment
+                      </Button>
+                    </>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
@@ -757,7 +802,7 @@ export function BillsView({
             <h3 className="font-semibold">Record or move a payment</h3>
             <p className="mt-1 text-sm text-muted">
               Marking an ordinary bill paid records an expense dated the day you submit Mark paid; a retry keeps
-              that same posting date.
+              that same posting date. You can also record an earlier payment date.
                For a past bill with no linked bill record, choose what happened: link the full posted
               expense if it is already in Money, mark it paid without a debit when the payment is already reflected
               in the cash you entered (for example, it is in “Money you have now”), or record a new expense only if
@@ -887,12 +932,9 @@ export function BillsView({
                         {resolution === "new" && (
                           <div className="grid gap-2 pl-6">
                             <p className="text-muted">
-                              Recording adds a {formatMoney(amountCents)} expense dated{" "}
-                              {formatDateLabel(settlementAttempt?.transactionDate ?? asOf)}
-                              {settlementAttempt?.transactionDate ? "; a retry keeps that attempted posting date" : ""}. To record
-                              a different date instead, add the expense in Money and then link it. Do not do either
-                              if your current cash already reflects the payment.
+                              Recording adds a {formatMoney(amountCents)} expense to Money and lowers your cash balance.
                             </p>
+                            {postingDateField(key)}
                             <label className="flex items-start gap-2">
                               <input
                                 type="checkbox"
@@ -910,7 +952,7 @@ export function BillsView({
                                 disabled={!confirmNewExpense[key] || settlingKey !== null}
                                 onClick={() => void settleRow(
                                   key,
-                                  settlementDraft(payment, slotDate, key, "new", amountCents),
+                                  settlementDraft(payment, slotDate, key, "new", amountCents, postingDates[key]),
                                   buildBillExpense,
                                 )}
                               >
@@ -972,6 +1014,43 @@ export function BillsView({
                         </Button>
                       )}
                     </div>
+                    {!isUnresolved && (
+                      <details>
+                        <summary className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+                          <ChevronDown size={16} aria-hidden="true" /> Record a payment from another date
+                        </summary>
+                        <div className="grid min-w-0 max-w-sm grid-cols-1 gap-2 py-2">
+                          <p className="text-muted">Record this expense if your current balance still includes the money you paid.</p>
+                          {postingDateField(key)}
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              type="button"
+                              variant="quiet"
+                              disabled={settlingKey !== null}
+                              onClick={() => void settleRow(
+                                key,
+                                settlementDraft(payment, slotDate, key, "paid", amountCents, postingDates[key]),
+                                buildBillExpense,
+                              )}
+                            >
+                              Record dated payment
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="quiet"
+                              disabled={settlingKey !== null}
+                              onClick={() => void settleRow(
+                                key,
+                                settlementDraft(payment, slotDate, key, "reflected", amountCents),
+                                () => markUpcomingBillPaidWithoutExpense(state, paymentId, slotDate, asOf),
+                              )}
+                            >
+                              Payment is already in my balance
+                            </Button>
+                          </div>
+                        </div>
+                      </details>
+                    )}
                     {!isUnresolved && (
                       <details>
                         <summary className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">

@@ -174,3 +174,75 @@ test("one higher electric bill changes the next payment and not the monthly amou
   await page.reload();
   await expect(exactLow).toHaveText("$195.00");
 });
+
+test("record early and late actual payments against their original bill dates", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(`${asOf}T12:00:00Z`));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enter my own numbers" }).click();
+  // The entered balance already reflects Internet, but the other two expenses still need recording.
+  await page.getByLabel("Money you have now ($)").fill("500");
+  await page.getByRole("button", { name: "Save and show my plan" }).click();
+  await page.getByRole("button", { name: "Bills", exact: true }).click();
+  const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Add bill", exact: true }) });
+  for (const [name, amount, dueDate] of [
+    ["Clinic", "80", "2027-01-20"],
+    ["Electricity", "35", "2027-01-06"],
+    ["Internet", "20", "2027-01-25"],
+  ]) {
+    await form.getByLabel("Bill name").fill(name);
+    await form.getByLabel("Amount ($)").fill(amount);
+    await form.getByLabel("How often").selectOption("One-time");
+    await form.getByLabel("Next date").fill(dueDate);
+    await form.getByRole("button", { name: "Add bill", exact: true }).click();
+    await expect(page.getByRole("button", { name: `Edit ${name}`, exact: true })).toBeVisible();
+  }
+  const readLedger = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), ledgerKey);
+  const early = page.getByRole("listitem", { name: "Clinic due Jan 20, 2027" });
+  await expect(early.getByText("Record a payment from another date", { exact: true })).toBeVisible({ timeout: 3_000 });
+  await early.getByText("Record a payment from another date", { exact: true }).click();
+  await early.getByLabel("Date you paid").fill("2027-01-11");
+  await early.getByRole("button", { name: "Record dated payment" }).click();
+  await expect(page.getByText("Enter a payment date on or before today.", { exact: true })).toBeVisible();
+  expect((await readLedger()).current_balance_cents).toBe(50_000);
+  await early.getByLabel("Date you paid").fill("2027-01-08");
+  await early.getByRole("button", { name: "Record dated payment" }).click();
+  await expect(early).toHaveCount(0);
+
+  const late = page.getByRole("listitem", { name: "Electricity due Jan 6, 2027" });
+  await late.getByRole("radio", { name: /I paid it, but the payment is not recorded/ }).check();
+  await late.getByLabel("Date you paid").fill("2027-01-09");
+  await late.getByRole("checkbox", { name: /I confirm this payment/ }).check();
+  await late.getByRole("button", { name: "Record new expense" }).click();
+  await expect(late).toHaveCount(0);
+
+  const reflected = page.getByRole("listitem", { name: "Internet due Jan 25, 2027" });
+  const markReflected = async () => {
+    await reflected.getByText("Record a payment from another date", { exact: true }).click();
+    await reflected.getByRole("button", { name: "Payment is already in my balance" }).click({ timeout: 3_000 });
+    await expect(reflected).toHaveCount(0);
+    expect((await readLedger()).current_balance_cents).toBe(38_500);
+  };
+  await markReflected();
+  await page.getByText("Payment history", { exact: true }).click();
+  await page.getByRole("button", { name: "Reopen payment for Internet" }).click();
+  await expect(reflected).toBeVisible();
+  const exactLow = page.getByRole("heading", { name: "Lowest point if the schedule is exact" }).locator("..").locator("p").first();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(exactLow).toHaveText("$365.00");
+  await page.getByRole("button", { name: "Bills", exact: true }).click();
+  await markReflected();
+  await page.reload();
+  const saved = await readLedger();
+  expect(saved.current_balance_cents).toBe(38_500);
+  expect(saved.transactions.slice(1)).toMatchObject([
+    { date: "2027-01-08", amount_cents: -8_000 },
+    { date: "2027-01-09", amount_cents: -3_500 },
+  ]);
+  expect(saved.bill_occurrences).toMatchObject([
+    { original_due_date: "2027-01-20", transaction_id: saved.transactions[1].id, paid: true },
+    { original_due_date: "2027-01-06", transaction_id: saved.transactions[2].id, paid: true },
+    { original_due_date: "2027-01-25", transaction_id: null, paid: true },
+  ]);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(exactLow).toHaveText("$385.00");
+});

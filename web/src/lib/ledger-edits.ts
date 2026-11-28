@@ -256,6 +256,56 @@ export function markPastBillPaidWithoutExpense(
   return commit(next);
 }
 
+/** Settle an upcoming slot already reflected in cash without adding another debit. */
+export function markUpcomingBillPaidWithoutExpense(
+  state: LedgerState,
+  paymentId: number | string,
+  slotDate: string,
+  asOf: string,
+): EditResult {
+  if (!validIsoDate(slotDate) || !validIsoDate(asOf)) {
+    return { ok: false, error: "Use valid calendar dates for the bill and the review date." };
+  }
+  const payment = state.payments.find((item) => String(item.id) === String(paymentId));
+  if (!payment) return { ok: false, error: "That bill no longer exists." };
+  const next = clone(state);
+  const occurrence = next.bill_occurrences.find(
+    (item) => String(item.payment_id) === String(paymentId) && occurrenceSlot(item) === slotDate,
+  );
+  if (occurrence?.transaction_id != null) {
+    return { ok: false, error: "That bill already has a recorded payment. Refresh the bill list." };
+  }
+  if (occurrence?.paid) return { ok: true, state };
+  if (occurrence) {
+    occurrence.paid = true;
+  } else {
+    if (slotDate < asOf || !isBillScheduleDate(payment, slotDate)) {
+      return { ok: false, error: "This payment is no longer on the upcoming schedule. Check the bill list." };
+    }
+    appendPaidOccurrence(next, paymentId, slotDate, null);
+  }
+  next.updated_at = new Date().toISOString();
+  return commit(next);
+}
+
+/** Undo a settlement that changed only the bill. Linked expenses are corrected in Money. */
+export function reopenBillWithoutExpense(state: LedgerState, paymentId: number | string, slotDate: string): EditResult {
+  const next = clone(state);
+  const occurrence = next.bill_occurrences.find(
+    (item) => String(item.payment_id) === String(paymentId) && occurrenceSlot(item) === slotDate,
+  );
+  if (!occurrence?.paid || occurrence.transaction_id != null) {
+    return { ok: false, error: "Only a paid bill without a linked expense can reopen here." };
+  }
+  if (occurrence.is_user_modified || occurrence.due_date !== slotDate || occurrence.amount_cents !== undefined) {
+    occurrence.paid = false;
+  } else {
+    next.bill_occurrences = next.bill_occurrences.filter((item) => item !== occurrence);
+  }
+  next.updated_at = new Date().toISOString();
+  return commit(next);
+}
+
 /** Move one payment slot while retaining its original schedule identity. */
 export function moveBillOccurrence(
   state: LedgerState,
