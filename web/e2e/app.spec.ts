@@ -221,7 +221,7 @@ test.describe("ledger editing", () => {
     const numbers = billForm.locator('input[type="number"]');
     await numbers.nth(0).fill("45");
     await numbers.nth(1).fill("12");
-    await billForm.getByRole("button", { name: /Add Recurring Bill/ }).click();
+    await billForm.getByRole("button", { name: /Add bill/ }).click();
 
     await expect(page.getByRole("button", { name: "Remove Demo Gym" })).toBeVisible();
     await page.getByRole("button", { name: "Home", exact: true }).click();

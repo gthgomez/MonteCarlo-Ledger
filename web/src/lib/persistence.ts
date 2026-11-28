@@ -1,4 +1,5 @@
 import { LedgerState } from "./types";
+import { verifyLedgerWrite } from "./ledger-write-receipt";
 import {
   PersistenceResult,
   SYNC_STORAGE_KEY,
@@ -355,7 +356,13 @@ export async function saveLedgerChange(
     return await lockManager.request(
       LEDGER_LOCK_NAME,
       { mode: "exclusive", signal: options.signal },
-      () => saveIfStillCurrent(state, options, storage, ledgerKey)
+      () => {
+        const save = () => saveIfStillCurrent(state, options, storage, ledgerKey);
+        if (ledgerKey === LEDGER_STORAGE_KEY && storage === defaultSyncStorage()) {
+          return verifyLedgerWrite(options.expectedRaw, JSON.stringify(state), CHANGED, save);
+        }
+        return save();
+      }
     );
   } catch (err: unknown) {
     if (options.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {

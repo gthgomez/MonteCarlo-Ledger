@@ -1,9 +1,10 @@
-import unittest
 import os
 import sqlite3
+import unittest
+from datetime import datetime, timedelta
+
 from monte_carlo_ledger import db_manager, scenario
 from monte_carlo_ledger.contract import event_rows, run_scenario
-from datetime import date, datetime, timedelta
 
 
 def _scenario_from_events(balance_cents, events, *, as_of="2026-03-15", horizon_days=90):
@@ -111,7 +112,7 @@ class TestLedgerLogic(unittest.TestCase):
 
         with db_manager.get_db_connection() as conn:
             v = conn.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(v, 14)
+            self.assertEqual(v, 15)
 
             # Verify type column exists
             res = conn.execute("PRAGMA table_info(transactions)").fetchall()
@@ -163,7 +164,6 @@ class TestLedgerLogic(unittest.TestCase):
     def test_multi_income_obligations(self):
         # 1. Setup two income sources with different next paydays
         today = datetime.now()
-        payday_early = (today + timedelta(days=5)).strftime('%Y-%m-%d')
         payday_late = (today + timedelta(days=20)).strftime('%Y-%m-%d')
 
         db_manager.add_income_source("Early Pay", 100000, "Monthly", (today - timedelta(days=25)).strftime('%Y-%m-%d'))

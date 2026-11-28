@@ -172,8 +172,8 @@ export function BudgetView({
         ) : (
           <>
             <p className="text-sm text-ink">
-              Monthly bills you entered add up to {formatMoney(monthlyBillCents)} each cycle. Weekly and one-time bills are
-              not converted into a monthly figure here.
+              Monthly bills you entered add up to {formatMoney(monthlyBillCents)} each cycle. See Bills for the actual
+              payment dates and amounts on every schedule.
             </p>
             <ul className="mt-3 divide-y divide-line">
               {monthlyBills.map((payment) => (

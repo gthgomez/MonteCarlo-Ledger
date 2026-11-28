@@ -51,9 +51,9 @@ test("sample data stays labelled after an edit and after reload", async ({ page 
   await expect(page.getByText("Demo data — not your finances.")).toBeVisible();
   await page.getByRole("button", { name: "Bills", exact: true }).click();
   await page.getByLabel("Bill name").fill("Sample edit");
-  await page.getByLabel("Amount ($)").fill("10");
-  await page.getByLabel("Due day (1-31)").fill("15");
-  await page.getByRole("button", { name: "Add Recurring Bill" }).click();
+  await page.getByLabel("Amount ($)", { exact: true }).fill("10");
+  await page.getByLabel("Due day", { exact: true }).fill("15");
+  await page.getByRole("button", { name: "Add bill" }).click();
   await expect(page.getByText("Sample edit").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Home", exact: true }).click();
@@ -127,7 +127,7 @@ test("the page has one h1 and a visible-name Sync control", async ({ page }) => 
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   const sync = page.getByRole("button", { name: /Cloud Vault/ });
-  await expect(sync).toHaveText("Cloud Vault");
+  await expect(sync).toHaveText(/^(Cloud )?Vault$/, { useInnerText: true });
 });
 
 test("the Home lead describes the same horizon as the cautious amount", async ({ page }) => {

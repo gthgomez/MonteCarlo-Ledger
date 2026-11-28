@@ -464,8 +464,8 @@ export function HomeView({
         </Notice>
       )}
 
-      {forecast && <ForecastBody forecast={forecast} onNavigate={onNavigate} saving={saving} />}
-      <section className="workspace-panel">
+      {forecast && !(usingDemo && open) && <ForecastBody forecast={forecast} onNavigate={onNavigate} saving={saving} />}
+      <section className="workspace-panel" hidden={usingDemo && open}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">Recent activity</h2>
           <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("money")}>

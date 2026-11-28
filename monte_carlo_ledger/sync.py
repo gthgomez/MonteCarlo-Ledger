@@ -143,7 +143,7 @@ def export_ledger_snapshot() -> Dict[str, Any]:
 
         payment_rows = conn.execute(
             "SELECT id, snapshot_id, name, amount AS amount_cents, due_day, recurrence, "
-            "due_date, is_auto_withdraw FROM payments ORDER BY id"
+            "due_date, is_auto_withdraw, interval_days FROM payments ORDER BY id"
         ).fetchall()
         payment_ids = _canonical_ids(payment_rows, "payment")
         payments = []
@@ -152,6 +152,8 @@ def export_ledger_snapshot() -> Dict[str, Any]:
             del payment["snapshot_id"]
             payment["id"] = payment_ids[row["id"]]
             payment["is_auto_withdraw"] = bool(payment["is_auto_withdraw"])
+            if payment["interval_days"] is None:
+                del payment["interval_days"]
             payments.append(payment)
 
         tx_rows = conn.execute(
@@ -172,11 +174,12 @@ def export_ledger_snapshot() -> Dict[str, Any]:
 
         occ_rows = conn.execute(
             "SELECT id, snapshot_id, payment_id, due_date, paid, transaction_id, "
-            "original_due_date, is_user_modified FROM bill_occurrences ORDER BY id"
+            "original_due_date, is_user_modified, amount_cents_override FROM bill_occurrences ORDER BY id"
         ).fetchall()
         occurrence_ids = _canonical_ids(occ_rows, "occurrence")
-        occurrences = [
-            {
+        occurrences = []
+        for r in occ_rows:
+            occurrence = {
                 "id": occurrence_ids[r["id"]],
                 "payment_id": payment_ids[r["payment_id"]],
                 "due_date": r["due_date"],
@@ -185,8 +188,9 @@ def export_ledger_snapshot() -> Dict[str, Any]:
                 "original_due_date": r["original_due_date"] or r["due_date"],
                 "is_user_modified": bool(r["is_user_modified"]),
             }
-            for r in occ_rows
-        ]
+            if r["amount_cents_override"] is not None:
+                occurrence["amount_cents"] = r["amount_cents_override"]
+            occurrences.append(occurrence)
 
         liab_rows = conn.execute(
             "SELECT id, name, balance_cents, apr_basis_points, min_payment_cents, "
@@ -218,7 +222,10 @@ def export_ledger_snapshot() -> Dict[str, Any]:
 
     snapshot = {
         "version": (
-            LINKED_LIABILITY_SNAPSHOT_VERSION
+            EXTENDED_SNAPSHOT_VERSION
+            if any(p.get("recurrence") in _SNAPSHOT_EXTENDED_RECURRENCES or "interval_days" in p for p in payments)
+            or any("amount_cents" in o for o in occurrences)
+            else LINKED_LIABILITY_SNAPSHOT_VERSION
             if any("linked_payment_id" in row or "is_active" in row for row in liabilities)
             else SNAPSHOT_VERSION
         ),
@@ -240,7 +247,11 @@ def export_ledger_snapshot() -> Dict[str, Any]:
 SNAPSHOT_VERSION = "2.1"
 # 2.0 snapshots predate incomes[].expected_amount; they restore with a null override.
 LINKED_LIABILITY_SNAPSHOT_VERSION = "2.2"
-SUPPORTED_SNAPSHOT_VERSIONS = ("2.0", SNAPSHOT_VERSION, LINKED_LIABILITY_SNAPSHOT_VERSION)
+EXTENDED_SNAPSHOT_VERSION = "2.3"
+SUPPORTED_SNAPSHOT_VERSIONS = ("2.0", SNAPSHOT_VERSION, LINKED_LIABILITY_SNAPSHOT_VERSION, EXTENDED_SNAPSHOT_VERSION)
+_SNAPSHOT_EXTENDED_RECURRENCES = frozenset(
+    {"Semi-monthly", "Bi-monthly", "Quarterly", "Semiannual", "Annual", "Custom"}
+)
 # Collections that every supported snapshot must carry. A missing collection is an
 # incomplete snapshot, never an empty one: treating it as empty is the defect that
 # allowed `{"version": "2.1"}` to wipe a populated ledger.
@@ -262,7 +273,7 @@ _ROW_FIELDS = {
         {"id", "name", "amount_cents", "frequency", "last_payday", "next_payday", "expected_amount"}
     ),
     "payments": frozenset(
-        {"id", "name", "amount_cents", "due_day", "recurrence", "due_date", "is_auto_withdraw"}
+        {"id", "name", "amount_cents", "due_day", "recurrence", "due_date", "is_auto_withdraw", "interval_days"}
     ),
     "transactions": frozenset(
         {"id", "amount_cents", "category", "type", "date", "description"}
@@ -271,6 +282,7 @@ _ROW_FIELDS = {
         {
             "id", "payment_id", "due_date", "paid", "transaction_id",
             "original_due_date", "is_user_modified",
+            "amount_cents",
         }
     ),
     "liabilities": frozenset(
@@ -513,14 +525,24 @@ def _validate_snapshot(snapshot: Dict[str, Any]) -> Dict[str, Any]:
         _validate_row_fields(pmt, "payments", index)
         _require_str(pmt.get("name"), f"payments[{index}].name")
         _require_money(pmt.get("amount_cents"), f"payments[{index}].amount_cents", minimum=1)
-        if pmt.get("recurrence") not in _SNAPSHOT_PAYMENT_RECURRENCES:
+        recurrence = pmt.get("recurrence")
+        if recurrence not in _SNAPSHOT_PAYMENT_RECURRENCES | _SNAPSHOT_EXTENDED_RECURRENCES:
             raise ValueError(
-                f"Snapshot payments[{index}].recurrence is unsupported: {pmt.get('recurrence')!r}"
+                f"Snapshot payments[{index}].recurrence is unsupported: {recurrence!r}"
             )
+        if (recurrence in _SNAPSHOT_EXTENDED_RECURRENCES or "interval_days" in pmt) and version != EXTENDED_SNAPSHOT_VERSION:
+            raise ValueError(f"Snapshot payments[{index}] extended recurrence fields require snapshot version 2.3")
         due_day = _require_int(pmt.get("due_day"), f"payments[{index}].due_day", allow_none=True)
         if due_day is not None and not 1 <= due_day <= 31:
             raise ValueError(f"Snapshot payments[{index}].due_day must be 1..31, got {due_day}")
-        _require_date(pmt.get("due_date"), f"payments[{index}].due_date", allow_none=True)
+        due_date = _require_date(pmt.get("due_date"), f"payments[{index}].due_date", allow_none=True)
+        if recurrence in _SNAPSHOT_EXTENDED_RECURRENCES and due_date is None:
+            raise ValueError(f"Snapshot payments[{index}].due_date is required for {recurrence}")
+        interval_days = pmt.get("interval_days")
+        if recurrence == "Custom":
+            _require_int(interval_days, f"payments[{index}].interval_days", minimum=1, maximum=730)
+        elif "interval_days" in pmt:
+            raise ValueError(f"Snapshot payments[{index}].interval_days is only valid for Custom")
         if "is_auto_withdraw" in pmt:
             _require_bool(pmt["is_auto_withdraw"], f"payments[{index}].is_auto_withdraw")
         if "id" not in pmt or pmt["id"] is None:
@@ -563,6 +585,10 @@ def _validate_snapshot(snapshot: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"Snapshot bill_occurrences[{index}] is missing its payment_id")
         _require_date(occ.get("due_date"), f"bill_occurrences[{index}].due_date")
         _require_bool(occ.get("paid"), f"bill_occurrences[{index}].paid")
+        if "amount_cents" in occ:
+            if version != EXTENDED_SNAPSHOT_VERSION:
+                raise ValueError(f"Snapshot bill_occurrences[{index}].amount_cents requires snapshot version 2.3")
+            _require_money(occ["amount_cents"], f"bill_occurrences[{index}].amount_cents", minimum=1)
         _require_date(
             occ.get("original_due_date"),
             f"bill_occurrences[{index}].original_due_date",
@@ -624,11 +650,12 @@ def _validate_snapshot(snapshot: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(
                 f"Snapshot bill_occurrences[{index}] links a non-Expense transaction"
             )
-        if abs(tx["amount_cents"]) != payment_amounts[pay_key]:
+        occurrence_amount = occ.get("amount_cents", payment_amounts[pay_key])
+        if abs(tx["amount_cents"]) != occurrence_amount:
             raise ValueError(
                 f"Snapshot bill_occurrences[{index}] transaction amount "
                 f"{abs(tx['amount_cents'])} does not match the bill amount "
-                f"{payment_amounts[pay_key]}"
+                f"{occurrence_amount}"
             )
 
     contract_liabilities: list = []
@@ -638,8 +665,11 @@ def _validate_snapshot(snapshot: Dict[str, Any]) -> Dict[str, Any]:
     for index, liab in enumerate(liabilities):
         _validate_row_fields(liab, "liabilities", index)
         field = f"liabilities[{index}]"
-        if ("linked_payment_id" in liab or "is_active" in liab) and version != LINKED_LIABILITY_SNAPSHOT_VERSION:
-            raise ValueError(f"Snapshot {field} requires snapshot version 2.2")
+        if (
+            ("linked_payment_id" in liab or "is_active" in liab)
+            and version not in (LINKED_LIABILITY_SNAPSHOT_VERSION, EXTENDED_SNAPSHOT_VERSION)
+        ):
+            raise ValueError(f"Snapshot {field} requires snapshot version 2.2 or later")
         if "is_active" in liab:
             _require_bool(liab["is_active"], f"{field}.is_active")
         link = liab.get("linked_payment_id")
@@ -791,7 +821,7 @@ def restore_ledger_snapshot(snapshot: Dict[str, Any]) -> None:
             for pmt in payments:
                 conn.execute(
                     "INSERT INTO payments (id, name, amount, due_day, recurrence, due_date, "
-                    "is_auto_withdraw, snapshot_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "is_auto_withdraw, snapshot_id, interval_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         payment_ids[str(pmt["id"])],
                         pmt["name"],
@@ -801,6 +831,7 @@ def restore_ledger_snapshot(snapshot: Dict[str, Any]) -> None:
                         pmt.get("due_date"),
                         1 if pmt.get("is_auto_withdraw", True) else 0,
                         json.dumps(pmt["id"]),
+                        pmt.get("interval_days"),
                     ),
                 )
 
@@ -826,8 +857,8 @@ def restore_ledger_snapshot(snapshot: Dict[str, Any]) -> None:
                     modified = original_due != occ["due_date"]
                 conn.execute(
                     "INSERT INTO bill_occurrences "
-                    "(id, payment_id, due_date, paid, transaction_id, original_due_date, is_user_modified, snapshot_id) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "(id, payment_id, due_date, paid, transaction_id, original_due_date, is_user_modified, snapshot_id, amount_cents_override) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         occurrence_ids[str(occ["id"])],
                         _ref(payment_ids, occ.get("payment_id"), "bill_occurrences.payment_id"),
@@ -839,6 +870,7 @@ def restore_ledger_snapshot(snapshot: Dict[str, Any]) -> None:
                         original_due,
                         1 if modified else 0,
                         json.dumps(occ["id"]),
+                        occ.get("amount_cents"),
                     ),
                 )
 

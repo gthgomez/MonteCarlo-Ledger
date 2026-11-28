@@ -12,13 +12,14 @@ import { addDaysIso, formatDateLabel } from "@/lib/dates";
 import {
   addInstallmentDebt,
   updateLiabilityBalance,
+  updateLiabilityMinimum,
   aprPercentToBasisPoints,
   dollarsToCents,
   parseDollarsToCents,
   removeLiability,
   type EditResult,
 } from "@/lib/ledger-edits";
-import { explainEngineCode, formatMoney, formatProbability } from "@/lib/money-format";
+import { explainEngineCode, formatDollarsInput, formatMoney, formatProbability } from "@/lib/money-format";
 import { evenSetAside, formatCautiousSpend } from "@/lib/present";
 import {
   evaluateBillAmount,
@@ -293,6 +294,8 @@ export function PlanView({
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [debtName, setDebtName] = useState("");
   const [debtBalance, setDebtBalance] = useState("");
+  const [minimumErrors, setMinimumErrors] = useState<Map<string, string>>(() => new Map());
+  const [minimumNotice, setMinimumNotice] = useState("");
   const [debtApr, setDebtApr] = useState("");
   const [debtMin, setDebtMin] = useState("");
   const [debtDueDay, setDebtDueDay] = useState("");
@@ -396,8 +399,8 @@ export function PlanView({
 
   async function submitDebt(event: React.FormEvent) {
     event.preventDefault();
-    const balance = dollarsToCents(Number(debtBalance));
-    const min = dollarsToCents(Number(debtMin));
+    const balance = parseDollarsToCents(debtBalance);
+    const min = parseDollarsToCents(debtMin);
     const apr = aprPercentToBasisPoints(debtApr);
     if (!debtName.trim() || balance === null || min === null || apr === null) {
       setDebtError("Enter a name, the amount you owe, a minimum payment, and a rate such as 21.99.");
@@ -411,7 +414,7 @@ export function PlanView({
       dueDay: debtDueDay,
       linkedPaymentId,
     };
-    const dueDay = selectedPayment?.due_day ?? Number(debtDueDay);
+    const dueDay = selectedPayment?.due_day ?? (debtDueDay.trim() ? Number(debtDueDay) : undefined);
     const result = addInstallmentDebt(state, {
       name: debtName,
       balanceCents: balance,
@@ -473,7 +476,7 @@ export function PlanView({
   async function saveBalance(debt: LiabilityItem, event: React.FormEvent) {
     event.preventDefault();
     const submitted = balanceDrafts.get(debt.id) ?? "";
-    const balance = dollarsToCents(Number(submitted));
+    const balance = parseDollarsToCents(submitted);
     const result = updateLiabilityBalance(state, debt.id, balance ?? NaN);
     if (!result.ok) {
       setBalanceErrors((current) => withKey(current, debt.id, result.error));
@@ -516,6 +519,31 @@ export function PlanView({
     setOpenBalanceId((current) => (current === debt.id ? null : current));
     // Only a successful removal discards this row's draft and its marker.
     onDiscardDraft(balanceDraftKey(debt.id));
+    onDiscardDraft(`debt:minimum:${debt.id}`);
+  }
+
+  async function saveMinimum(debt: LiabilityItem, event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const entered = String(new FormData(form).get("minimum") ?? "");
+    const cents = parseDollarsToCents(entered);
+    const result = updateLiabilityMinimum(state, debt.id, cents ?? NaN);
+    if (!result.ok) {
+      setMinimumErrors((current) => withKey(current, debt.id, result.error));
+      return;
+    }
+    const saved = await onEdit(result, `debt:minimum:${debt.id}`);
+    if (!saved.ok) {
+      setMinimumErrors((current) => withKey(current, debt.id, saved.error));
+      return;
+    }
+    setMinimumErrors((current) => withoutKey(current, debt.id));
+    setMinimumNotice(`Updated the required payment for ${debt.name}.`);
+    const details = form.closest("details");
+    if (details) {
+      details.open = false;
+      details.querySelector("summary")?.focus();
+    }
   }
 
   // Recorded-debt editing is deliberately independent of the selected decision
@@ -524,6 +552,7 @@ export function PlanView({
   // both the normal and recovery layouts.
   const debtManagement = (base === null || question === "debt") && (
     <fieldset disabled={saving} className="m-0 min-w-0 space-y-3 border-0 p-0">
+      <p role="status" className="text-sm text-muted empty:hidden">{minimumNotice}</p>
       <ul className="divide-y divide-line">
         {state.liabilities.map((debt) => (
           <li key={debt.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
@@ -574,6 +603,24 @@ export function PlanView({
                 )}
               </form>
             )}
+            {debt.is_active !== false && (
+              <details className="w-full">
+                <summary className="flex min-h-11 cursor-pointer items-center font-medium">
+                  Change required payment
+                </summary>
+                <form className="grid max-w-sm gap-2 pb-3" onSubmit={(event) => void saveMinimum(debt, event)}>
+                  <label className="text-sm font-medium">
+                    {debt.kind === "revolving" ? "Minimum floor" : "Required payment"} for {debt.name} ($)
+                    <input name="minimum" inputMode="decimal" className={`${fieldClass} mt-1`}
+                      key={debt.min_payment_floor_cents ?? debt.min_payment_cents}
+                      defaultValue={formatDollarsInput(debt.kind === "revolving" ? debt.min_payment_floor_cents ?? 0 : debt.min_payment_cents)} />
+                  </label>
+                  {debt.kind === "revolving" && <p className="text-muted">The plan uses the larger of this amount and the lender’s percentage of the balance.</p>}
+                  {minimumErrors.get(debt.id) && <p role="alert" className="text-danger">{minimumErrors.get(debt.id)}</p>}
+                  <div><Button type="submit" variant="quiet">Save required payment</Button></div>
+                </form>
+              </details>
+            )}
           </li>
         ))}
       </ul>
@@ -599,18 +646,20 @@ export function PlanView({
           <select className={`${fieldClass} mt-1`} value={linkedPaymentId} onChange={(e) => setLinkedPaymentId(e.target.value)}>
             <option value="">No matching bill</option>
             {state.payments
-              .filter((payment) => payment.recurrence === "Monthly" && payment.due_day)
+              .filter((payment) => (payment.recurrence === "Monthly" && payment.due_day)
+                || (payment.recurrence === "One-time" && payment.due_date))
               .filter((payment) => !(state.liabilities ?? []).some(
                 (debt) => debt.linked_payment_id != null && String(debt.linked_payment_id) === String(payment.id)
               ))
               .map((payment) => (
                 <option key={String(payment.id)} value={String(payment.id)}>
-                  {payment.name} · {formatMoney(payment.amount_cents)} · day {payment.due_day}
+                  {payment.name} · {formatMoney(payment.amount_cents)} · {payment.recurrence === "Monthly"
+                    ? `day ${payment.due_day}` : formatDateLabel(payment.due_date!)}
                 </option>
               ))}
           </select>
         </label>
-        {!selectedPayment && (
+        {selectedPayment?.recurrence !== "Monthly" && (
           <label className="text-sm font-medium">
             Usual payment day (1–31)
             <input
@@ -678,7 +727,7 @@ export function PlanView({
               tabIndex={question === tab.id ? 0 : -1}
               disabled={saving}
               onClick={() => setQuestion(tab.id)}
-              className={`min-h-11 shrink-0 rounded-lg px-3 text-sm font-semibold disabled:opacity-50 ${
+              className={`min-h-11 max-w-full break-words rounded-lg px-3 text-sm font-semibold disabled:opacity-50 ${
                 question === tab.id ? "bg-accent text-on-accent" : "border border-line bg-inset text-ink"
               }`}
             >

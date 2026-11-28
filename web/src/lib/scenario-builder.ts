@@ -1,5 +1,9 @@
 import { checkedAdd, roundHalfAway, toSafeNumber } from "../contract/money";
+import { billScheduleDates } from "./bill-schedule";
+import { addDaysIso, addMonthsClamped } from "./dates";
 import { IncomeItem, LedgerState, LiabilityItem, PaymentItem } from "./types";
+
+export { firstMonthlyBillDate } from "./bill-schedule";
 
 /**
  * Locale-independent code-point comparison, matching Python's string ordering.
@@ -36,27 +40,6 @@ function addDays(iso: string, days: number): string {
   const [y, m, d] = iso.split("-").map(Number);
   const date = new Date(Date.UTC(y, m - 1, d + days));
   return date.toISOString().split("T")[0];
-}
-
-// Advance by whole months while preserving the day-of-month anchor: Jan 31 monthly
-// becomes Feb 28/29, then Mar 31 — it must never drift into a different day (MCD-0022).
-// `anchorDay` carries the recurrence's original day through clamped months; without it,
-// a clamped occurrence (Feb 28) would redefine the anchor and erase the 31st forever.
-function addMonthsClamped(iso: string, months: number, anchorDay?: number): string {
-  const [y, m] = iso.split("-").map(Number);
-  const d = anchorDay ?? Number(iso.split("-")[2]);
-  const targetMonth0 = m - 1 + months;
-  const ny = y + Math.floor(targetMonth0 / 12);
-  const nm = (targetMonth0 % 12) + 1;
-  const lastDay = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
-  const nd = Math.min(d, lastDay);
-  return `${ny}-${String(nm).padStart(2, "0")}-${String(nd).padStart(2, "0")}`;
-}
-
-/** First date actually covered by a newly saved monthly bill. */
-export function firstMonthlyBillDate(asOf: string, dueDay: number): string {
-  const thisMonth = addMonthsClamped(asOf, 0, dueDay);
-  return thisMonth >= asOf ? thisMonth : addMonthsClamped(asOf, 1, dueDay);
 }
 
 function getNextDate(iso: string, frequency: string, anchorDay?: number): string {
@@ -149,6 +132,7 @@ export interface ProjectedBillSlot {
   payment: PaymentItem;
   slotDate: string;
   dueDate: string;
+  amountCents: number;
 }
 
 /** Stable identity for one scheduled bill slot. */
@@ -174,7 +158,7 @@ function scheduledOneTimeSlots(payments: PaymentItem[], covered: Set<string>): P
   for (const payment of payments) {
     if (payment.recurrence !== "One-time" || !payment.due_date) continue;
     if (covered.has(paymentOccurrenceKey(String(payment.id), payment.due_date))) continue;
-    slots.push({ payment, slotDate: payment.due_date, dueDate: payment.due_date });
+    slots.push({ payment, slotDate: payment.due_date, dueDate: payment.due_date, amountCents: payment.amount_cents });
   }
   return slots;
 }
@@ -210,17 +194,11 @@ export function unresolvedPastRecurringSlots(
   const slots: ProjectedBillSlot[] = [];
   for (const payment of state.payments) {
     if (payment.id == null || !payment.due_date || payment.recurrence === "One-time") continue;
-    const anchorDay = payment.due_day ?? Number(payment.due_date.split("-")[2]);
-    if (payment.recurrence === "Monthly" && addMonthsClamped(payment.due_date, 0, anchorDay) !== payment.due_date) continue;
-    let current = payment.due_date;
-    while (current < asOf) {
-      if (!covered.has(paymentOccurrenceKey(payment.id, current))) {
-        slots.push({ payment, slotDate: current, dueDate: current });
+    for (const date of billScheduleDates(payment, payment.due_date, asOf)) {
+      if (!covered.has(paymentOccurrenceKey(payment.id, date))) {
+        slots.push({ payment, slotDate: date, dueDate: date, amountCents: payment.amount_cents });
         break;
       }
-      const next = getNextDate(current, payment.recurrence, anchorDay);
-      if (next <= current) break;
-      current = next;
     }
   }
   return slots.sort(byDueDate);
@@ -248,9 +226,46 @@ export function firstOneTimeBillOutsideWindow(state: BillInputs, windowEnd: stri
       payment,
       slotDate: occurrence.original_due_date || occurrence.due_date,
       dueDate: occurrence.due_date,
+      amountCents: occurrence.amount_cents ?? payment.amount_cents,
     });
   }
   return slots.filter((slot) => slot.dueDate >= windowEnd).sort(byDueDate)[0] ?? null;
+}
+
+/** First upcoming bill missing from the plan because its next slot is beyond the window. */
+export function firstBillOutsideWindow(state: BillInputs, asOf: string, windowEnd: string): ProjectedBillSlot | null {
+  const possible = [firstOneTimeBillOutsideWindow(state, windowEnd)].filter((slot) => slot !== null);
+  const covered = coveredBillSlots(state.bill_occurrences);
+  const firstStoredByPayment = new Map<string, LedgerState["bill_occurrences"][number]>();
+  for (const occurrence of state.bill_occurrences) {
+    if (occurrence.paid) continue;
+    const key = String(occurrence.payment_id);
+    const first = firstStoredByPayment.get(key);
+    if (!first || occurrence.due_date < first.due_date) firstStoredByPayment.set(key, occurrence);
+  }
+  for (const payment of state.payments) {
+    if (payment.recurrence === "One-time" || !payment.due_date) continue;
+    const stored = firstStoredByPayment.get(String(payment.id));
+    if (stored && stored.due_date < windowEnd) continue;
+    const searchStart = payment.due_date > windowEnd ? payment.due_date : windowEnd;
+    const searchEnd = stored ? stored.due_date : addDaysIso(searchStart, 731);
+    let upcoming: ProjectedBillSlot | undefined;
+    for (const date of billScheduleDates(payment, asOf, searchEnd)) {
+      if (covered.has(paymentOccurrenceKey(String(payment.id), date))) continue;
+      upcoming = { payment, slotDate: date, dueDate: date, amountCents: payment.amount_cents };
+      break;
+    }
+    if (!upcoming && stored) {
+      upcoming = {
+        payment,
+        slotDate: stored.original_due_date ?? stored.due_date,
+        dueDate: stored.due_date,
+        amountCents: stored.amount_cents ?? payment.amount_cents,
+      };
+    }
+    if (upcoming && upcoming.dueDate >= windowEnd) possible.push(upcoming);
+  }
+  return possible.sort(byDueDate)[0] ?? null;
 }
 
 /** One occurrence model for cash events and editable bill rows. */
@@ -269,7 +284,7 @@ export function projectBillPayments(
     const { payment, slotDate, dueDate } = slot;
     const event = sourcedEvent({
       date: dueDate < asOf ? asOf : dueDate,
-      amount_cents: -payment.amount_cents,
+      amount_cents: -slot.amountCents,
       type: "expense",
       name: payment.name,
     }, { kind: "bill", paymentId: payment.id, slotDate, dueDate });
@@ -289,46 +304,13 @@ export function projectBillPayments(
     const pmt = paymentById.get(String(occ.payment_id));
     if (!pmt) continue;
     const slotDate = occ.original_due_date || occ.due_date;
-    addBill({ payment: pmt, slotDate, dueDate: occ.due_date }, false);
+    addBill({ payment: pmt, slotDate, dueDate: occ.due_date, amountCents: occ.amount_cents ?? pmt.amount_cents }, false);
   }
 
-  for (const pmt of state.payments) {
-    if (pmt.recurrence === "Monthly" && pmt.due_day) {
-      const [startYear, startMonth] = asOf.split("-").map(Number);
-      const [endYear, endMonth] = windowEnd.split("-").map(Number);
-      const totalMonths = (endYear - startYear) * 12 + (endMonth - startMonth) + 2;
-
-      for (let i = 0; i < totalMonths; i++) {
-        const curM = startMonth + i;
-        const curY = startYear + Math.floor((curM - 1) / 12);
-        const actualM = ((curM - 1) % 12) + 1;
-        const maxD = new Date(Date.UTC(curY, actualM, 0)).getUTCDate();
-        const d = Math.min(pmt.due_day, maxD);
-        const dueIso = `${curY}-${String(actualM).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-
-        if (dueIso >= asOf && dueIso < windowEnd && (!pmt.due_date || dueIso >= pmt.due_date)) {
-          const key = paymentOccurrenceKey(String(pmt.id), dueIso);
-          if (!covered.has(key)) {
-            addBill({ payment: pmt, slotDate: dueIso, dueDate: dueIso }, true);
-          }
-        }
-      }
-    } else if (pmt.due_date) {
-      let current = pmt.due_date;
-      const paymentAnchorDay = Number(pmt.due_date.split("-")[2]);
-      let guard = 0;
-      while (current < windowEnd && guard < 1000) {
-        if (current >= asOf) {
-          const key = paymentOccurrenceKey(String(pmt.id), current);
-          if (!covered.has(key)) {
-            addBill({ payment: pmt, slotDate: current, dueDate: current }, true);
-          }
-        }
-        if (pmt.recurrence === "One-time") break;
-        const nxt = getNextDate(current, pmt.recurrence, paymentAnchorDay);
-        if (nxt <= current) break;
-        current = nxt;
-        guard++;
+  for (const payment of state.payments) {
+    for (const date of billScheduleDates(payment, asOf, windowEnd)) {
+      if (!covered.has(paymentOccurrenceKey(String(payment.id), date))) {
+        addBill({ payment, slotDate: date, dueDate: date, amountCents: payment.amount_cents }, true);
       }
     }
   }
@@ -613,9 +595,10 @@ function liabilityMinPaymentEvents(
           : undefined);
         const outsideForecastMonths = offset < 0 || offset >= forecastMonths;
         if (outsideForecastMonths && !isUnpaidMovedOccurrence(occurrence)) continue;
+        const recordedAmount = occurrence?.amount_cents ?? linkedPayment.amount_cents;
         const occurrenceAmount = occurrence?.paid && occurrence.transaction_id != null
-          ? Math.abs(transactionById.get(String(occurrence.transaction_id))?.amount_cents ?? linkedPayment.amount_cents)
-          : linkedPayment.amount_cents;
+          ? Math.abs(transactionById.get(String(occurrence.transaction_id))?.amount_cents ?? -recordedAmount)
+          : recordedAmount;
         const generatedCovers = generatedSlots.has(paymentOccurrenceKey(String(linkedPayment.id), dueIso));
         if (occurrence || generatedCovers) coveredCents = occurrenceAmount;
         paidCoverage = occurrence?.paid ?? false;

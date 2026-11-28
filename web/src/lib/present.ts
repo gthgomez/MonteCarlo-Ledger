@@ -1,7 +1,7 @@
 import { quantilePlainName } from "./assumptions";
 import { addDaysIso, calendarMonthWindow, formatDateLabel, previousMonthWindow, relativeDay } from "./dates";
 import { formatMoney } from "./money-format";
-import { firstOneTimeBillOutsideWindow, unresolvedPastOneTimeSlots, unresolvedPastRecurringSlots } from "./scenario-builder";
+import { firstBillOutsideWindow, unresolvedPastOneTimeSlots, unresolvedPastRecurringSlots } from "./scenario-builder";
 import type { LedgerState, LiabilityItem, TransactionItem } from "./types";
 import type { Section } from "./sections";
 
@@ -49,7 +49,7 @@ export function spendingGuidanceIssue(
 }
 
 /**
- * A known unpaid one-time bill that starts after the half-open plan window.
+ * A known unpaid bill whose first upcoming payment is outside the plan window.
  * Informational only: it does not change the horizon or withhold in-window guidance.
  */
 export function beyondWindowBillNotice(
@@ -58,9 +58,10 @@ export function beyondWindowBillNotice(
   horizonDays: number
 ): string | null {
   if (!Number.isInteger(horizonDays) || horizonDays < 1) return null;
-  const next = firstOneTimeBillOutsideWindow(state, addDaysIso(asOf, horizonDays));
+  const next = firstBillOutsideWindow(state, asOf, addDaysIso(asOf, horizonDays));
   if (!next) return null;
-  return `The one-time bill “${next.payment.name}” for ${formatMoney(next.payment.amount_cents)} is due ${formatDateLabel(next.dueDate)} (${next.dueDate}), after this ${horizonDays}-day plan window, so this plan does not include it. Extend the plan window under Advanced if you want it counted.`;
+  const bill = next.payment.recurrence === "One-time" ? "one-time bill" : "next scheduled bill";
+  return `The ${bill} “${next.payment.name}” for ${formatMoney(next.amountCents)} is due ${formatDateLabel(next.dueDate)} (${next.dueDate}), after this ${horizonDays}-day plan window, so this plan does not include it. Extend the plan window under Advanced if you want it counted.`;
 }
 
 export interface PlanSlice<Row extends TimelineLike = TimelineLike> {

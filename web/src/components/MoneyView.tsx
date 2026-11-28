@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { formatDateLabel, isIsoDate } from "@/lib/dates";
 import {
   addIncomeSchedule,
-  dollarsToCents,
+  editIncomeSchedule,
   parseDollarsToCents,
   reconcileBalance,
   recordCashflow,
@@ -82,6 +82,11 @@ export function MoneyView({
   const [pinnedPayday, setPinnedPayday] = useState<string | null>(null);
   const payday = paydayInput ?? pinnedPayday ?? asOf;
   const [incomeError, setIncomeError] = useState<string | null>(null);
+  const [editingIncome, setEditingIncome] = useState<IncomeItem | null>(null);
+  const [incomeEditError, setIncomeEditError] = useState<string | null>(null);
+  const incomeEditTrigger = useRef<HTMLButtonElement>(null);
+  const editIncomeName = useRef<HTMLInputElement>(null);
+  const restoreIncomeEditFocus = useRef(false);
   const [receipt, setReceipt] = useState<PaydayReceiptDraft | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [receiptNotice, setReceiptNotice] = useState("");
@@ -127,6 +132,14 @@ export function MoneyView({
     restoreReceiptFocusRef.current = false;
     receiptTriggerRef.current?.focus();
   }, [receipt, saving]);
+
+  useEffect(() => {
+    if (editingIncome) editIncomeName.current?.focus();
+    else if (!saving && restoreIncomeEditFocus.current) {
+      restoreIncomeEditFocus.current = false;
+      incomeEditTrigger.current?.focus();
+    }
+  }, [editingIncome, saving]);
 
   async function submitRecord(event: React.FormEvent) {
     event.preventDefault();
@@ -174,9 +187,9 @@ export function MoneyView({
 
   async function submitIncome(event: React.FormEvent) {
     event.preventDefault();
-    const cents = dollarsToCents(Number(incomeAmount));
-    if (cents === null) {
-      setIncomeError("Enter the take-home amount.");
+    const cents = parseDollarsToCents(incomeAmount);
+    if (cents === null || cents <= 0) {
+      setIncomeError("Enter a positive take-home amount with no more than two decimal places.");
       return;
     }
     const submittedName = incomeName;
@@ -201,6 +214,47 @@ export function MoneyView({
     setIncomeError(null);
     setPinnedPayday((current) => (current === submittedPayday ? null : current));
     setIncomeName((current) => (current === submittedName ? "" : current));
+    setIncomeAmount((current) => (current === incomeAmount ? "" : current));
+    setReceiptNotice(`Added expected pay from ${submittedName.trim()}.`);
+  }
+
+  function closeIncomeEditor() {
+    if (editingIncome) onDiscardDraft(`money:edit-income:${editingIncome.id}`);
+    restoreIncomeEditFocus.current = true;
+    setEditingIncome(null);
+    setIncomeEditError(null);
+  }
+
+  async function saveIncomeSchedule(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingIncome || saving) return;
+    const data = new FormData(event.currentTarget);
+    const amount = parseDollarsToCents(String(data.get("amount")));
+    const estimate = String(data.get("estimate")).trim();
+    const estimateCents = estimate ? parseDollarsToCents(estimate) : null;
+    if (amount === null || amount <= 0 || (estimate && (estimateCents === null || estimateCents <= 0))) {
+      setIncomeEditError("Enter positive amounts with no more than two decimal places. The next paycheck estimate can be blank.");
+      return;
+    }
+    const name = String(data.get("name"));
+    const result = editIncomeSchedule(state, editingIncome.id, {
+      name,
+      amountCents: amount,
+      frequency: data.get("frequency") as IncomeItem["frequency"],
+      nextPayday: String(data.get("nextPayday")),
+      expectedAmountCents: estimateCents,
+    });
+    if (!result.ok) {
+      setIncomeEditError(result.error);
+      return;
+    }
+    const saved = await onEdit(result, `money:edit-income:${editingIncome.id}`);
+    if (!saved.ok) {
+      setIncomeEditError(saved.error);
+      return;
+    }
+    closeIncomeEditor();
+    setReceiptNotice(`Updated expected pay from ${name.trim()}.`);
   }
 
   function openReceipt(income: IncomeItem, trigger?: HTMLButtonElement | null) {
@@ -534,6 +588,9 @@ export function MoneyView({
                       ? `next ${formatDateLabel(nextDate)} (entered date ${formatDateLabel(income.next_payday)} has passed)`
                       : `next ${formatDateLabel(income.next_payday)}`}
                 </p>
+                {income.expected_amount != null && (
+                  <p className="text-muted">Next estimated paycheck {formatMoney(income.expected_amount)}</p>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                 <span className="min-w-0 break-words tabular-nums font-semibold">{formatMoney(income.amount_cents)}</span>
@@ -541,7 +598,7 @@ export function MoneyView({
                   <Button
                     type="button"
                     variant="quiet"
-                    disabled={receipt !== null}
+                    disabled={receipt !== null || editingIncome !== null}
                     aria-expanded={receiptOpen}
                     aria-controls={receiptOpen ? "payday-receipt-form" : undefined}
                     onClick={(event) => openReceipt(income, event.currentTarget)}
@@ -549,10 +606,65 @@ export function MoneyView({
                     Record receipt for {income.name}
                   </Button>
                 )}
-                <Button type="button" variant="quiet" onClick={() => void onEdit(removeIncome(state, income.id ?? ""))}>
+                <Button type="button" variant="quiet" aria-label={`Edit ${income.name}`}
+                  disabled={editingIncome !== null || receipt !== null}
+                  onClick={(event) => {
+                    incomeEditTrigger.current = event.currentTarget;
+                    setReceiptNotice("");
+                    setEditingIncome(income);
+                  }}>
+                  Edit
+                </Button>
+                <Button type="button" variant="quiet" disabled={editingIncome !== null && editingIncome.id === income.id}
+                  onClick={() => {
+                    if (window.confirm(`Remove expected pay from ${income.name} from your plan? Recorded income stays in Money.`)) {
+                      void onEdit(removeIncome(state, income.id ?? ""));
+                    }
+                  }}>
                   Remove {income.name}
                 </Button>
               </div>
+              {editingIncome !== null && editingIncome.id === income.id && (
+                <form aria-label={`Edit ${income.name}`} onSubmit={saveIncomeSchedule}
+                  className="grid w-full gap-3 rounded-xl border border-line bg-inset p-4 sm:col-span-2 sm:grid-cols-2">
+                  <label className="text-sm font-medium">
+                    Paycheck name
+                    <input name="name" ref={editIncomeName} className={`${fieldClass} mt-1`} defaultValue={editingIncome.name} />
+                  </label>
+                  <label className="text-sm font-medium">
+                    Usual take-home amount ($)
+                    <input name="amount" inputMode="decimal" className={`${fieldClass} mt-1`}
+                      defaultValue={formatDollarsInput(editingIncome.amount_cents)} />
+                  </label>
+                  <label className="text-sm font-medium">
+                    How often
+                    <select name="frequency" className={`${fieldClass} mt-1`} defaultValue={editingIncome.frequency}>
+                      <option value="Weekly">Every week</option>
+                      <option value="Bi-weekly">Every two weeks</option>
+                      <option value="Monthly">Every month</option>
+                      <option value="One-time">Just once</option>
+                    </select>
+                  </label>
+                  <label className="text-sm font-medium">
+                    Next payday for this schedule
+                    <input name="nextPayday" type="date" className={`${fieldClass} mt-1`} defaultValue={editingIncome.next_payday} />
+                  </label>
+                  <label className="text-sm font-medium">
+                    Next paycheck estimate ($)
+                    <input name="estimate" inputMode="decimal" className={`${fieldClass} mt-1`}
+                      defaultValue={editingIncome.expected_amount == null ? "" : formatDollarsInput(editingIncome.expected_amount)}
+                      aria-describedby="income-estimate-help" />
+                  </label>
+                  <p id="income-estimate-help" className="self-end text-sm text-muted">
+                    Use this if the next paycheck will differ. Leave it blank to use your usual amount.
+                  </p>
+                  {incomeEditError && <p role="alert" className="text-sm text-danger sm:col-span-2">{incomeEditError}</p>}
+                  <div className="flex gap-2 sm:col-span-2">
+                    <Button type="submit">Save paycheck</Button>
+                    <Button type="button" variant="quiet" onClick={closeIncomeEditor}>Cancel</Button>
+                  </div>
+                </form>
+              )}
             </li>
             );
           })}

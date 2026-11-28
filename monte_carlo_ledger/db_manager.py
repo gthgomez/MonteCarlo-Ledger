@@ -64,6 +64,7 @@ class Payment:
     due_day: Optional[int] = None
     due_date: Optional[str] = None
     is_auto_withdraw: bool = True
+    interval_days: Optional[int] = None
 
 @dataclass
 class BillOccurrence:
@@ -76,6 +77,7 @@ class BillOccurrence:
     amount: Optional[int] = None # Joint field
     original_due_date: Optional[str] = None # Scheduled slot; preserved when moved
     is_user_modified: bool = False
+    amount_cents_override: Optional[int] = None
 
 @contextmanager
 def get_db_connection():
@@ -88,7 +90,7 @@ def get_db_connection():
     finally:
         conn.close()
 
-LEDGER_SCHEMA_VERSION = 14
+LEDGER_SCHEMA_VERSION = 15
 
 
 def open_ledger_for_read() -> None:
@@ -155,6 +157,74 @@ def init_db():
             _migrate_v12_to_v13(conn)
         if version < 14:
             _migrate_v13_to_v14(conn)
+        if version < 15:
+            _migrate_v14_to_v15(conn)
+
+
+def _migrate_v14_to_v15(conn: sqlite3.Connection) -> None:
+    """Add extended bill schedules and freeze amounts on saved occurrences."""
+    # SQLite cannot widen a CHECK constraint in place. Keep referencing table
+    # definitions pointed at `payments` while swapping the parent table.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= 15:
+                return
+            old_sequence = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'payments'"
+            ).fetchone()
+            old_sequence_value = old_sequence["seq"] if old_sequence is not None else None
+            old_payment_indexes = conn.execute(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type = 'index' AND tbl_name = 'payments' AND sql IS NOT NULL ORDER BY name"
+            ).fetchall()
+            conn.execute("""
+                CREATE TABLE payments_v15 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    amount INTEGER NOT NULL,
+                    due_day INTEGER,
+                    recurrence TEXT NOT NULL CHECK(recurrence IN (
+                        'Monthly', 'One-time', 'Weekly', 'Bi-weekly', 'Semi-monthly',
+                        'Bi-monthly', 'Quarterly', 'Semiannual', 'Annual', 'Custom'
+                    )),
+                    due_date DATE,
+                    is_auto_withdraw BOOLEAN DEFAULT 1,
+                    snapshot_id TEXT,
+                    interval_days INTEGER
+                )
+            """)
+            old_columns = {row[1] for row in conn.execute("PRAGMA table_info(payments)")}
+            snapshot_id = "snapshot_id" if "snapshot_id" in old_columns else "NULL"
+            conn.execute(f"""
+                INSERT INTO payments_v15
+                    (id, name, amount, due_day, recurrence, due_date, is_auto_withdraw, snapshot_id)
+                SELECT id, name, amount, due_day, recurrence, due_date, is_auto_withdraw, {snapshot_id}
+                FROM payments
+            """)
+            conn.execute("DROP TABLE payments")
+            conn.execute("ALTER TABLE payments_v15 RENAME TO payments")
+            new_sequence = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'payments'"
+            ).fetchone()
+            sequence_values = [0, new_sequence["seq"] if new_sequence else 0]
+            if old_sequence_value is not None:
+                sequence_values.append(old_sequence_value)
+            sequence_value = max(sequence_values)
+            conn.execute("DELETE FROM sqlite_sequence WHERE name = 'payments'")
+            conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('payments', ?)", (sequence_value,))
+            for index in old_payment_indexes:
+                conn.execute(index["sql"])
+            occurrence_columns = {row[1] for row in conn.execute("PRAGMA table_info(bill_occurrences)")}
+            if "amount_cents_override" not in occurrence_columns:
+                conn.execute("ALTER TABLE bill_occurrences ADD COLUMN amount_cents_override INTEGER")
+            conn.execute("PRAGMA user_version = 15")
+            violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise sqlite3.IntegrityError(f"Foreign key violations after v15 migration: {violations!r}")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 def _migrate_v13_to_v14(conn: sqlite3.Connection) -> None:
@@ -623,20 +693,62 @@ def get_all_income() -> List[IncomeSource]:
         ) for r in rows]
     return []
 
-def add_payment(name: str, amount_cents: int, recurrence: str, due_info: Any, is_auto: bool = True):
+_EXTENDED_PAYMENT_RECURRENCES = {
+    "Semi-monthly", "Bi-monthly", "Quarterly", "Semiannual", "Annual", "Custom",
+}
+
+
+def validate_payment_schedule(
+    recurrence: str, due_day: Optional[int], due_date: Optional[str], interval_days: Optional[int],
+) -> None:
+    allowed = {"Monthly", "One-time", "Weekly", "Bi-weekly"} | _EXTENDED_PAYMENT_RECURRENCES
+    if recurrence not in allowed:
+        raise ValueError(f"Unsupported payment recurrence: {recurrence!r}")
+    if recurrence == "Monthly":
+        if (
+            not isinstance(due_day, int) or isinstance(due_day, bool)
+            or not 1 <= due_day <= 31
+        ):
+            raise ValueError("Monthly bills require a due day from 1 to 31.")
+    elif recurrence == "Custom":
+        if due_date is None:
+            raise ValueError("Custom bills require a due date.")
+        if isinstance(interval_days, bool) or not isinstance(interval_days, int) or not 1 <= interval_days <= 730:
+            raise ValueError("Custom bills require an interval from 1 to 730 days.")
+    elif recurrence in _EXTENDED_PAYMENT_RECURRENCES:
+        if due_date is None:
+            raise ValueError(f"{recurrence} bills require a due date.")
+        if interval_days is not None:
+            raise ValueError("interval_days is only valid for Custom bills.")
+        if due_day is not None and (
+            not isinstance(due_day, int) or isinstance(due_day, bool)
+            or not 1 <= due_day <= 31
+        ):
+            raise ValueError("The recurrence anchor day must be from 1 to 31.")
+    else:
+        if due_date is None:
+            raise ValueError(f"{recurrence} bills require a due date.")
+        if interval_days is not None:
+            raise ValueError("interval_days is only valid for Custom bills.")
+
+
+def add_payment(
+    name: str, amount_cents: int, recurrence: str, due_info: Any, is_auto: bool = True,
+    *, due_day: Optional[int] = None, interval_days: Optional[int] = None,
+):
     domain_rules.validate_amount_positivity(amount_cents, "Payment amount")
+    if recurrence == "Monthly":
+        actual_due_day, due_date = due_info, None
+    else:
+        actual_due_day, due_date = due_day, due_info
+    validate_payment_schedule(recurrence, actual_due_day, due_date, interval_days)
     with get_db_connection() as conn:
         with conn:
-            if recurrence == 'Monthly':
-                conn.execute('''
-                    INSERT INTO payments (name, amount, recurrence, due_day, is_auto_withdraw)
-                    VALUES (?, ?, ?, ?, ?)
-                ''', (name, amount_cents, recurrence, due_info, int(is_auto)))
-            else:
-                conn.execute('''
-                    INSERT INTO payments (name, amount, recurrence, due_date, is_auto_withdraw)
-                    VALUES (?, ?, ?, ?, ?)
-                ''', (name, amount_cents, recurrence, due_info, int(is_auto)))
+            conn.execute(
+                "INSERT INTO payments (name, amount, recurrence, due_day, due_date, is_auto_withdraw, interval_days) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (name, amount_cents, recurrence, actual_due_day, due_date, int(is_auto), interval_days),
+            )
 
 def is_supported_linked_payment_schedule(
     recurrence: str, due_day: Optional[int], due_date: Optional[str],
@@ -647,10 +759,12 @@ def is_supported_linked_payment_schedule(
     )
 
 
-def update_payment(payment_id: int, name: str, amount_cents: int, recurrence: str, due_info: Any):
+def update_payment(
+    payment_id: int, name: str, amount_cents: int, recurrence: str, due_info: Any,
+    *, due_day: Optional[int] = None, interval_days: Optional[int] = None,
+):
     domain_rules.validate_amount_positivity(amount_cents, "Payment amount")
-    due_day = due_info if recurrence == "Monthly" else None
-    due_date = None if recurrence == "Monthly" else due_info
+    due_day, due_date = (due_info, None) if recurrence == "Monthly" else (due_day, due_info)
     with get_db_connection() as conn:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -660,15 +774,18 @@ def update_payment(payment_id: int, name: str, amount_cents: int, recurrence: st
                 ).fetchone()
                 if linked:
                     raise ValueError("A bill linked to a debt must remain a dated monthly or one-time payment.")
-            # The snapshot stores a settlement amount only on the transaction and
-            # requires it to match its bill template even for historical occurrences.
-            mismatch = conn.execute(
-                "SELECT 1 FROM bill_occurrences o JOIN transactions t ON t.id = o.transaction_id "
-                "WHERE o.payment_id = ? AND t.amount != ? LIMIT 1",
-                (payment_id, -amount_cents),
+            validate_payment_schedule(recurrence, due_day, due_date, interval_days)
+            old_template = conn.execute(
+                "SELECT amount FROM payments WHERE id = ?", (payment_id,),
             ).fetchone()
-            if mismatch:
-                raise ValueError("This amount would no longer match a settled bill.")
+            # Only price edits need occurrence overrides. A rename or schedule
+            # metadata edit must not emit a new snapshot semantic by itself.
+            if old_template is not None and old_template["amount"] != amount_cents:
+                conn.execute(
+                    "UPDATE bill_occurrences SET amount_cents_override = ? "
+                    "WHERE payment_id = ? AND amount_cents_override IS NULL",
+                    (old_template["amount"], payment_id),
+                )
             conn.execute(
                 """
                 UPDATE payments
@@ -677,18 +794,27 @@ def update_payment(payment_id: int, name: str, amount_cents: int, recurrence: st
                         WHEN recurrence = 'Monthly' AND :recurrence = 'Monthly' AND due_day = :due_day
                         THEN due_date
                         ELSE :due_date
-                    END
+                    END,
+                    interval_days = :interval_days
                 WHERE id = :payment_id
                 """,
                 {
                     "name": name, "amount": amount_cents, "recurrence": recurrence,
                     "due_day": due_day, "due_date": due_date, "payment_id": payment_id,
+                    "interval_days": interval_days,
                 },
             )
 
 def delete_payment(payment_id: int):
     with get_db_connection() as conn:
         with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            paid = conn.execute(
+                "SELECT 1 FROM bill_occurrences WHERE payment_id = ? AND paid = 1 LIMIT 1",
+                (payment_id,),
+            ).fetchone()
+            if paid:
+                raise ValueError("This bill has payment history. Removing it would erase its payment links.")
             conn.execute('DELETE FROM payments WHERE id = ?', (payment_id,))
 
 def get_all_payments() -> List[Payment]:
@@ -701,7 +827,8 @@ def get_all_payments() -> List[Payment]:
             recurrence=r['recurrence'],
             due_day=r['due_day'],
             due_date=r['due_date'],
-            is_auto_withdraw=bool(r['is_auto_withdraw'])
+            is_auto_withdraw=bool(r['is_auto_withdraw']),
+            interval_days=r['interval_days'] if 'interval_days' in r.keys() else None,
         ) for r in rows]
     return []
 
@@ -815,7 +942,8 @@ def read_ledger_view(start_date: str, end_date: str) -> Dict[str, Any]:
         payment_rows = conn.execute("SELECT * FROM payments ORDER BY name ASC").fetchall()
         occurrence_rows = conn.execute(
             "SELECT o.id, o.payment_id, o.due_date, o.paid, o.transaction_id, "
-            "o.original_due_date, o.is_user_modified, t.amount AS transaction_amount "
+            "o.original_due_date, o.is_user_modified, o.amount_cents_override, "
+            "t.amount AS transaction_amount "
             "FROM bill_occurrences o LEFT JOIN transactions t ON t.id = o.transaction_id "
             "WHERE (o.due_date >= ? AND o.due_date <= ?) "
             "   OR (COALESCE(o.original_due_date, o.due_date) >= ? "
@@ -846,7 +974,7 @@ def read_ledger_view(start_date: str, end_date: str) -> Dict[str, Any]:
         income_count = conn.execute("SELECT COUNT(*) AS n FROM income").fetchone()["n"]
         payment_count = conn.execute("SELECT COUNT(*) AS n FROM payments").fetchone()["n"]
         overdue_row = conn.execute(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(p.amount), 0) AS total, "
+            "SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(o.amount_cents_override, p.amount)), 0) AS total, "
             "MIN(o.due_date) AS earliest "
             "FROM bill_occurrences o JOIN payments p ON o.payment_id = p.id "
             "WHERE o.paid = 0 AND o.due_date < ?",
@@ -884,6 +1012,7 @@ def read_ledger_view(start_date: str, end_date: str) -> Dict[str, Any]:
             due_day=r["due_day"],
             due_date=r["due_date"],
             is_auto_withdraw=bool(r["is_auto_withdraw"]),
+            interval_days=r["interval_days"] if "interval_days" in r.keys() else None,
         )
         for r in payment_rows
     ]
@@ -895,6 +1024,7 @@ def read_ledger_view(start_date: str, end_date: str) -> Dict[str, Any]:
             "paid": bool(r["paid"]),
             "transaction_id": r["transaction_id"],
             "transaction_amount": r["transaction_amount"],
+            "amount_cents": r["amount_cents_override"],
             "original_due_date": r["original_due_date"] or r["due_date"],
             "is_user_modified": bool(r["is_user_modified"]),
         }
@@ -1027,7 +1157,7 @@ def get_unpaid_occurrences(start_date: str, end_date: str) -> List[BillOccurrenc
     lookback_date = (datetime.strptime(start_date, '%Y-%m-%d') - timedelta(days=30)).strftime('%Y-%m-%d')
     with get_db_connection() as conn:
         rows = conn.execute("""
-            SELECT o.*, p.name, p.amount 
+            SELECT o.*, p.name, COALESCE(o.amount_cents_override, p.amount) AS amount
             FROM bill_occurrences o
             JOIN payments p ON o.payment_id = p.id
             WHERE o.paid = 0 AND o.due_date >= ? AND o.due_date <= ?
@@ -1043,6 +1173,10 @@ def get_unpaid_occurrences(start_date: str, end_date: str) -> List[BillOccurrenc
             amount=_to_int_strict(r['amount']),
             original_due_date=r['original_due_date'],
             is_user_modified=bool(r['is_user_modified']),
+            amount_cents_override=(
+                _to_int_strict(r['amount_cents_override'])
+                if r['amount_cents_override'] is not None else None
+            ),
         ) for r in rows]
     return []
 
@@ -1067,12 +1201,15 @@ def reschedule_occurrence(occurrence_id: int, due_date: str):
     """Move a bill occurrence while preserving its scheduled slot (Android parity)."""
     with get_db_connection() as conn:
         with conn:
+            conn.execute("BEGIN IMMEDIATE")
             occ = conn.execute(
-                "SELECT due_date, original_due_date FROM bill_occurrences WHERE id = ?",
+                "SELECT due_date, original_due_date, paid FROM bill_occurrences WHERE id = ?",
                 (occurrence_id,),
             ).fetchone()
             if occ is None:
                 raise ValueError("Occurrence not found.")
+            if occ["paid"]:
+                raise ValueError("This payment is already paid.")
             original = occ["original_due_date"] or occ["due_date"]
             conn.execute(
                 "UPDATE bill_occurrences SET due_date = ?, original_due_date = ?, "
@@ -1122,7 +1259,8 @@ def get_obligations_total(start_date: str, end_date: str) -> int:
 
 def _settlement_occurrence(conn: sqlite3.Connection, occurrence_id: int) -> Optional[sqlite3.Row]:
     return conn.execute(
-        "SELECT o.due_date, o.paid, o.transaction_id, p.name, p.amount AS expected_amount "
+        "SELECT o.due_date, o.paid, o.transaction_id, p.name, "
+        "COALESCE(o.amount_cents_override, p.amount) AS expected_amount "
         "FROM bill_occurrences o JOIN payments p ON o.payment_id = p.id WHERE o.id = ?",
         (occurrence_id,),
     ).fetchone()
