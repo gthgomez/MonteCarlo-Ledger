@@ -5,6 +5,15 @@ Read [README.md](README.md), [architecture](docs/ARCHITECTURE.md), and
 This is the Python local-first ledger package, not an Android build. Source lives
 under `monte_carlo_ledger/`; `pyproject.toml` defines packaging and CLI entrypoints.
 
+## Project memory
+
+For project intent or handoff context, look up `montecarlo-ledger` in the
+Engineering Knowledge System Project Registry and open its Start Here record
+when you have owner-authorized access, or use owner-provided portable context.
+Continue with repository guidance when neither is available. Verify current
+status against source and verification evidence.
+Return material findings and their evidence as a proposed handoff.
+
 ## Invariants and verification
 
 - Keep integer cents in ledger/persisted monetary logic. Preserve ledger-first
