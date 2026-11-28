@@ -607,7 +607,7 @@ export function BillsView({
       )}
 
       <details className="workspace-panel group">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 font-semibold [&::-webkit-details-marker]:hidden">
+        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 font-semibold [&::-webkit-details-marker]:hidden">
           <span>Payment history</span>
           <span className="flex items-center gap-2 text-sm font-normal text-muted">
             {paidHistory.length} marked paid <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />

@@ -745,7 +745,7 @@ export function PlanView({
         <div role="tabpanel" id="plan-tabpanel" aria-labelledby={`plan-tab-${question}`}>
 
         {question === "purchase" && purchase && (
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div>
               <label className="block text-sm font-medium">
                 Purchase Amount{purchaseCents === null ? "" : `: ${formatMoney(purchaseCents)}`}
@@ -819,7 +819,7 @@ export function PlanView({
         )}
 
         {question === "delay" && delay && (
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <label className="block text-sm font-medium">
               Paycheck arrives late by {delayDays} {delayDays === 1 ? "day" : "days"}
               <input
@@ -853,7 +853,7 @@ export function PlanView({
         )}
 
         {question === "bill" && (
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             {state.payments.length === 0 || !bill ? (
               <Notice tone="info">Add a bill first. There is no bill amount to change.</Notice>
             ) : (
@@ -906,7 +906,7 @@ export function PlanView({
 
         {question === "aside" && asideResult && (
           <div className="mt-4 space-y-4">
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div>
                 <label className="block text-sm font-medium">
                   Set aside ${aside.toLocaleString("en-US")} each month
