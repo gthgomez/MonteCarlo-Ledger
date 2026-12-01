@@ -157,8 +157,8 @@ test("a first-time household survives onboarding, a linked debt, a decision, a m
   await page.getByRole("button", { name: "Bills", exact: true }).click();
   await page.getByLabel("Bill name").fill(fixture.household.car_payment.name);
   await page.getByLabel("Amount ($)", { exact: true }).fill("420");
-  await page.getByLabel("Due day (1-31)").fill(String(fixture.household.car_payment.due_day));
-  await page.getByRole("button", { name: "Add Recurring Bill" }).click();
+  await page.getByLabel("Due day", { exact: true }).fill(String(fixture.household.car_payment.due_day));
+  await page.getByRole("button", { name: "Add bill" }).click();
   await expect(page.getByRole("button", { name: "Remove Car payment" })).toBeVisible();
 
   await page.getByRole("button", { name: "Plan", exact: true }).click();

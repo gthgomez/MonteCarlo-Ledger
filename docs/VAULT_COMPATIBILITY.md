@@ -7,8 +7,18 @@ The vault snapshot version describes stored records. The calculation contract re
 | 2.0 | Reads legacy ledgers | Reads legacy ledgers | Reads supported legacy ledgers |
 | 2.1 | Reads and writes debts without payment links or inactive state | Reads and writes debts without payment links or inactive state | Reads and writes supported active debts |
 | 2.2 | Reads and writes bill links and inactive debts | Reads and writes bill links and inactive debts | Supports Room payment links and inactive debts in the supported vault subset |
+| 2.3 | Reads and writes dated extended schedules and saved payment amounts | Reads and writes dated extended schedules and saved payment amounts | Supports extended Room schedules and saved payment amounts in the portable subset |
 
 Older clients must reject 2.2 before replacing their local records. Retain a backup and upgrade every client that needs to open a 2.2 ledger. Android uses its native encrypted backup for inactive bills, account-linked debts, and debts with statement closing dates. Vault snapshots do not include Android-specific account data, goals, assets, or rules.
+
+## Dated schedules and bill amounts in snapshot 2.3
+
+- A payment schedule keeps its existing `id`. The new `recurrence` values are `Semi-monthly`, `Bi-monthly`, `Quarterly`, `Semiannual`, `Annual`, and `Custom`. Each requires a calendar `due_date`. Custom is a fixed interval of `interval_days`, a whole number from 1 to 730.
+- Calendar intervals repeat from the month of `due_date`, using `due_day` or the day of `due_date` as the anchor. Each short month clamps independently. A quarterly bill beginning January 31 is due April 30, July 31, and October 31. An annual February 29 bill returns to the 29th in the next leap year.
+- Twice-a-month schedules use the 1st and 15th for anchor days 1–14, or the 15th and last day for higher anchors. The `due_date` is the earliest day the schedule may generate. Dates represent local calendar days without time zones or times of day.
+- An occurrence may include positive integer `amount_cents` for that slot. If omitted, the slot takes the bill's amount. The occurrence amount must equal the magnitude of its linked expense. Editing the bill preserves saved amounts and transaction links. Reopening a settlement restores its saved amount to the forecast.
+- The projection expands the schedule into dated cash events. A $600 semiannual bill contributes $600 on its due date. Calculation Contract 2.0 remains unchanged.
+- Older clients reject 2.3 before replacing a ledger. Install a compatible reader on each client that will open a 2.3 ledger. Retain a verified backup before upgrading. Rollback requires a 2.3 reader after use of the extended schedule or amount fields.
 
 ## What follows the ledger
 
@@ -29,7 +39,8 @@ Record the vault ID and passphrase in a safe place outside this browser; losing 
 can also remove the saved ID. To recover, open **Sync → Encrypted vault** and pull with both, or use
 **Sync → Local JSON Backup** to import an exported ledger. Closing Sync while a restore is pending
 discards that restore. Web Sync and ledger replacement require cross-tab locking; use a
-current browser on HTTPS or loopback. Close older versions of the app in other tabs before
+current browser on HTTPS or loopback. Ledger writes under Web Locks also use IndexedDB
+receipts for cross-tab verification. The receipts contain snapshot hashes. Close older versions of the app in other tabs before
 synchronizing. If another tab changes the saved ledger, the old tab withholds forecasts and
 keeps its open drafts. Copy any drafts before reloading to review the current saved ledger.
 If storage fails during restore and the previous data cannot be verified, some or all of the
@@ -62,7 +73,7 @@ result would exceed the server's 128-character limit).
 - The profile is encrypted with the same passphrase and the vault's KDF salt. Version 2 contains
   validated forecast assumptions and budget targets plus the exact ledger revision they belong to.
   Theme and unsaved drafts are excluded.
-- The ledger snapshot version is unchanged (2.0-2.2), so Python, Android, and older Web clients keep
+- The settings profile is independent of ledger snapshot version, so supported Python, Android, and Web clients keep
   reading the ledger exactly as before. They ignore the companion object rather than rejecting it.
 - The profile has its own revision. A push may update it only from the revision this browser last
   synchronized; otherwise the app reports a conflict and sends no settings. A ledger push that

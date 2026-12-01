@@ -263,3 +263,25 @@ test("the manifest serves standalone application icons without a ledger cache", 
   const registration = await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length);
   expect(registration).toBe(0);
 });
+
+test("mobile navigation stays tappable at 200% text size", async ({ browser, baseURL }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile", "Uses a touch device context at an enlarged text size.");
+  const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    await page.goto("/#plan");
+    await expect(page.getByRole("heading", { name: "Plan", level: 1 })).toBeVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      for (const section of ["Future", "Advanced", "Home", "Money", "Bills", "Budget", "Plan"]) {
+        await page.getByRole("button", { name: section, exact: true }).tap();
+        await expect(page.getByRole("heading", { name: section, level: 1, exact: true })).toBeVisible();
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth), {
+          message: `${section} should fit a ${width}px viewport with enlarged text`,
+        }).toBeLessThanOrEqual(width);
+      }
+    }
+  } finally {
+    await page.close();
+  }
+});

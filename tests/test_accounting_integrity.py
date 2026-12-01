@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
-from datetime import date
 
 import pytest
 
@@ -203,16 +201,20 @@ def test_settlement_rolls_back_after_failed_link_and_rejects_repeat(ledger):
     assert ledger.get_ledger_stats()["transaction_count"] == 2
 
 
-def test_template_edit_keeps_existing_settlement_valid(ledger):
+def test_template_edit_preserves_saved_occurrence_amount(ledger):
     ledger.add_payment("Rent", 30_000, "Monthly", 1)
     occurrence_id = _occ(1, AS_OF)
     transaction_id = ledger.add_transaction(-30_000, "Bills", "Rent", date_str=AS_OF)
     ledger.mark_occurrence_paid(occurrence_id, transaction_id)
 
-    with pytest.raises(ValueError, match="settled bill"):
-        ledger.update_payment(1, "New rent", 40_000, "Monthly", 1)
-    assert ledger.get_all_payments()[0].name == "Rent"
-    ledger.update_payment(1, "Renamed rent", 30_000, "Monthly", 1)
+    ledger.update_payment(1, "New rent", 40_000, "Monthly", 1)
+    assert ledger.get_all_payments()[0].name == "New rent"
+    with ledger.get_db_connection() as conn:
+        occurrence_amount = conn.execute(
+            "SELECT amount_cents_override FROM bill_occurrences WHERE id = ?", (occurrence_id,)
+        ).fetchone()[0]
+    assert occurrence_amount == 30_000
+    ledger.update_payment(1, "Renamed rent", 40_000, "Monthly", 1)
     snapshot = sync.export_ledger_snapshot()
     sync.restore_ledger_snapshot(snapshot)
     assert ledger.get_all_payments()[0].name == "Renamed rent"

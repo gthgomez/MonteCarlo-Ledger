@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowDownUp, ArrowRight, CalendarDays, ChartNoAxesCombined, Cloud, Command,
+  ArrowDownUp, ArrowRight, CalendarDays, ChartNoAxesCombined, Cloud,
   Download, Eye, EyeOff, FlaskConical, House, Laptop, Leaf, Menu, Moon,
   PanelLeftClose, PanelLeftOpen, PieChart, Plus, Search, Settings2, Sun, X,
 } from "lucide-react";
@@ -174,7 +174,7 @@ export function Header({
         </div>
         <div className="workspace-tools">
           <button ref={searchButton} type="button" onClick={openPalette} className="workspace-tool workspace-search" aria-label="Search and commands" aria-keyshortcuts="Control+K Meta+K">
-            <Search size={17} aria-hidden="true" /><span>Search</span><kbd><Command size={12} aria-hidden="true" /> K</kbd>
+            <Search size={17} aria-hidden="true" /><span>Search</span>
           </button>
           <button type="button" onClick={onTogglePrivacy} className="workspace-tool workspace-icon-tool" aria-label="Privacy mode" aria-pressed={privacy} title="Privacy mode">
             {privacy ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
@@ -184,7 +184,7 @@ export function Header({
           </button>
           <button type="button" onClick={onOpenSync} className="workspace-tool workspace-vault" aria-disabled={isSaving || privacy || undefined}
             aria-label={!privacy && vaultId ? `Cloud Vault ${vaultId}` : "Cloud Vault"} title="Cloud Vault">
-            <Cloud size={17} aria-hidden="true" /><span>Cloud Vault</span>
+            <Cloud size={17} aria-hidden="true" /><span className="vault-full-label">Cloud Vault</span><span className="vault-short-label">Vault</span>
           </button>
         </div>
         <div className="workspace-maintenance">
@@ -198,7 +198,7 @@ export function Header({
 
       <nav className="workspace-mobile-nav" aria-label="Primary sections">
         {(["home", "money"] as const).map(sectionButton)}
-        <button type="button" className="workspace-quick-add" aria-label={onQuickAdd ? "Quick add a purchase" : "Open workspace commands"}
+        <button type="button" className="workspace-quick-add" aria-label={onQuickAdd ? "Add a purchase" : "Menu and commands"}
           onClick={onQuickAdd ?? openPalette}>
           {onQuickAdd ? <Plus size={23} aria-hidden="true" /> : <Menu size={21} aria-hidden="true" />}
           <span>{onQuickAdd ? "Add" : "Menu"}</span>

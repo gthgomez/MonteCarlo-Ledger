@@ -217,11 +217,11 @@ test("a normal JSON import with transactions and debt but no schedule opens the 
   expect(await readLedger(page)).toEqual(restored);
 
   await page.getByRole("button", { name: "Add a bill" }).click();
-  await expect(page.getByRole("heading", { name: "Recurring bills" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Manage bills" })).toBeVisible();
   await page.getByLabel("Bill name").fill("Imported rent");
   await page.getByLabel("Amount ($)", { exact: true }).fill("250");
-  await page.getByLabel("Due day (1-31)").fill("5");
-  await page.getByRole("button", { name: "Add Recurring Bill" }).click();
+  await page.getByLabel("Due day", { exact: true }).fill("5");
+  await page.getByRole("button", { name: "Add bill" }).click();
   await expect(page.getByRole("button", { name: "Remove Imported rent" })).toBeVisible();
 
   await openSection(page, "Home");

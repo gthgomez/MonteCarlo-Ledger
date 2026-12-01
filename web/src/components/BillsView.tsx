@@ -1,25 +1,29 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { type Assumptions } from "@/lib/assumptions";
-import { addDaysIso, formatDateLabel, relativeDay } from "@/lib/dates";
+import { billFrequencies, billScheduleDates, firstMonthlyBillDate } from "@/lib/bill-schedule";
+import { addDaysIso, formatDateLabel, isIsoDate, relativeDay } from "@/lib/dates";
 import {
   addBill,
+  changeBillOccurrenceAmount,
+  editBill,
   linkPostedExpenseToPastBill,
   markBillOccurrencePaid,
   markPastBillPaidWithoutExpense,
+  markUpcomingBillPaidWithoutExpense,
   moveBillOccurrence,
   parseDollarsToCents,
   postedExpenseMatchesForPastBill,
   removePayment,
+  reopenBillWithoutExpense,
   type EditResult,
 } from "@/lib/ledger-edits";
-import { formatMoney } from "@/lib/money-format";
+import { formatDollarsInput, formatMoney } from "@/lib/money-format";
 import type { OverdueAssessment } from "@/lib/overdue";
 import { type PlanSlice } from "@/lib/present";
 import {
-  firstMonthlyBillDate,
   paymentOccurrenceKey,
   projectBillPayments,
   type ProjectedDebtMinimum,
@@ -62,6 +66,103 @@ interface SettlementDraft {
   treatment: "paid" | "new" | "link" | "reflected";
 }
 
+interface ScheduleFields {
+  recurrence: PaymentItem["recurrence"];
+  dueDay: string;
+  dueDate: string;
+  interval: string;
+}
+
+interface BillDraft extends ScheduleFields {
+  id: number | string;
+  copying: boolean;
+  name: string;
+  amount: string;
+  autoWithdraw: boolean;
+  asOf: string;
+}
+
+function billFrequencyLabel(recurrence: PaymentItem["recurrence"], intervalDays?: number): string {
+  return recurrence === "Custom" && intervalDays
+    ? `Every ${intervalDays} days`
+    : billFrequencies.find(({ value }) => value === recurrence)?.label ?? recurrence;
+}
+
+function BillScheduleFields({ value, asOf, amount, onChange }: {
+  value: ScheduleFields;
+  asOf: string;
+  amount: string;
+  onChange: (changed: Partial<ScheduleFields>) => void;
+}) {
+  const day = Number(value.dueDay);
+  const interval = Number(value.interval);
+  const monthly = value.recurrence === "Monthly";
+  const firstDate = monthly && Number.isInteger(day) && day >= 1 && day <= 31
+    ? firstMonthlyBillDate(asOf, day)
+    : value.dueDate;
+  const dates: string[] = [];
+  if (isIsoDate(firstDate) && (!monthly || (Number.isInteger(day) && day >= 1 && day <= 31))) {
+    for (const date of billScheduleDates({
+      recurrence: value.recurrence,
+      due_date: firstDate,
+      due_day: monthly || value.recurrence === "Semi-monthly" ? day : undefined,
+      interval_days: interval,
+    }, firstDate, addDaysIso(firstDate, 1461))) {
+      dates.push(date);
+      if (dates.length === 3) break;
+    }
+  }
+  const cents = parseDollarsToCents(amount);
+  return (
+    <>
+      <label className="text-sm font-medium">
+        How often
+        <select className={`${fieldClass} mt-1`} value={value.recurrence}
+          onChange={(event) => onChange({ recurrence: event.target.value as PaymentItem["recurrence"] })}>
+          {billFrequencies.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      {monthly ? (
+        <label className="text-sm font-medium">
+          Due day
+          <input className={`${fieldClass} mt-1`} type="number" min="1" max="31" required value={value.dueDay}
+            onChange={(event) => onChange({ dueDay: event.target.value })} />
+        </label>
+      ) : (
+        <label className="text-sm font-medium">
+          Next date
+          <input className={`${fieldClass} mt-1`} type="date" required value={value.dueDate}
+            onChange={(event) => onChange({ dueDate: event.target.value })} />
+        </label>
+      )}
+      {value.recurrence === "Semi-monthly" && (
+        <label className="text-sm font-medium">
+          Which days?
+          <select className={`${fieldClass} mt-1`} value={day < 15 ? "1" : "15"}
+            onChange={(event) => onChange({ dueDay: event.target.value })}>
+            <option value="1">1st and 15th</option>
+            <option value="15">15th and last day</option>
+          </select>
+        </label>
+      )}
+      {value.recurrence === "Custom" && (
+        <label className="text-sm font-medium">
+          Days between payments
+          <input className={`${fieldClass} mt-1`} type="number" min="1" max="730" required value={value.interval}
+            onChange={(event) => onChange({ interval: event.target.value })} />
+        </label>
+      )}
+      {dates.length > 0 && (
+        <p className="text-sm text-muted sm:col-span-2">
+          {cents !== null && cents > 0 && <>{formatMoney(cents)} · {billFrequencyLabel(value.recurrence, interval)}. </>}
+          First due {formatDateLabel(dates[0])}.
+          {dates.length > 1 && <> Then {dates.slice(1).map(formatDateLabel).join(" and ")}.</>}
+        </p>
+      )}
+    </>
+  );
+}
+
 function settlementDescription(draft: SettlementDraft): string {
   if (draft.treatment === "link") return "Linking an expense already in Money; no new debit.";
   if (draft.treatment === "reflected") return "Marking it paid without a new debit.";
@@ -90,9 +191,10 @@ export function BillsView({
   onDiscardDraft: (draftKey: string) => void;
 }) {
   const [name, setName] = useState("");
-  const [amount, setAmount] = useState("100");
+  const [amount, setAmount] = useState("");
   const [recurrence, setRecurrence] = useState<PaymentItem["recurrence"]>("Monthly");
   const [dueDay, setDueDay] = useState("15");
+  const [interval, setInterval] = useState("10");
   const [dueDateInput, setDueDate] = useState<string | null>(null);
   // An implicit date is pinned only when a submitted non-Monthly bill needs a
   // displayed "Next date" that must not roll forward while the save is pending
@@ -102,12 +204,32 @@ export function BillsView({
   const dueDate = dueDateInput ?? implicitDueDate ?? asOf;
   const [auto, setAuto] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [billDraft, setBillDraft] = useState<BillDraft | null>(null);
+  const [billDraftError, setBillDraftError] = useState<string | null>(null);
+  const [billDraftSaving, setBillDraftSaving] = useState(false);
+  const [billNotice, setBillNotice] = useState("");
+  const [amountErrors, setAmountErrors] = useState<Record<string, string>>({});
+  const editor = useRef<HTMLDialogElement>(null);
+  const billNameField = useRef<HTMLInputElement>(null);
+  const addBillField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (billDraft && editor.current && !editor.current.open) {
+      editor.current.showModal();
+      billNameField.current?.focus();
+    }
+    if (!billDraft && editor.current?.open) editor.current.close();
+  }, [billDraft]);
+  const billsWithHistory = useMemo(() => new Set(
+    state.bill_occurrences.filter((row) => row.paid).map((row) => String(row.payment_id))
+  ), [state.bill_occurrences]);
   // Kept per stable slot, not per visible row: midnight, a horizon change, or a
   // failed move can remove the projected row without discarding the draft.
   const [moveDrafts, setMoveDrafts] = useState<Record<string, MoveDraft>>({});
   // One unsaved settlement attempt per slot, including ordinary Mark paid with
   // no typed values, so a failure still has a guard and a visible exact date.
   const [settlementDrafts, setSettlementDrafts] = useState<Record<string, SettlementDraft>>({});
+  const [postingDates, setPostingDates] = useState<Record<string, string>>({});
+  const historySummary = useRef<HTMLElement>(null);
   const [settlingKey, setSettlingKey] = useState<string | null>(null);
   const [linkChoices, setLinkChoices] = useState<Record<string, string>>({});
   const [confirmNewExpense, setConfirmNewExpense] = useState<Record<string, boolean>>({});
@@ -178,6 +300,7 @@ export function BillsView({
 
   function cancelSettlement(key: string) {
     setSettlementDrafts((current) => withoutDraft(current, key));
+    setPostingDates((current) => withoutDraft(current, key));
     // Cancelling an attempt cannot authorize a fresh debit with a different date.
     setConfirmNewExpense((current) => withoutDraft(current, key));
     onDiscardDraft(`bills:settlement:${key}`);
@@ -187,16 +310,19 @@ export function BillsView({
     payment: PaymentItem,
     slotDate: string,
     key: string,
-    treatment: SettlementDraft["treatment"]
+    treatment: SettlementDraft["treatment"],
+    amountCents: number,
+    postingDate = asOf,
   ): SettlementDraft {
     return {
       paymentId: payment.id as number | string,
       name: payment.name,
-      amountCents: payment.amount_cents,
+      amountCents,
       slotDate,
-      // A retry keeps the first attempt's posting day; only a new attempt uses today.
-      transactionDate: settlementDrafts[key]?.transactionDate
-        ?? (treatment === "paid" || treatment === "new" ? asOf : null),
+      // A retry keeps the first attempt's posting day.
+      transactionDate: treatment === "paid" || treatment === "new"
+        ? settlementDrafts[key]?.transactionDate ?? postingDate
+        : null,
       treatment,
     };
   }
@@ -206,6 +332,8 @@ export function BillsView({
     cancelSettlement(key);
     setLinkChoices((current) => withoutDraft(current, key));
     setResolutionChoices((current) => withoutDraft(current, key));
+    onDiscardDraft(`bills:amount:${key}`);
+    setAmountErrors((current) => withoutDraft(current, key));
   }
 
   async function settleRow(
@@ -264,7 +392,9 @@ export function BillsView({
   }
 
   function buildBillExpense(draft: SettlementDraft): EditResult {
-    if (draft.transactionDate === null) return { ok: false, error: "No posting date was selected for this expense." };
+    if (draft.transactionDate === null || !isIsoDate(draft.transactionDate) || draft.transactionDate > asOf) {
+      return { ok: false, error: "Enter a payment date on or before today." };
+    }
     return markBillOccurrencePaid(state, draft.paymentId, draft.slotDate, draft.transactionDate);
   }
 
@@ -273,15 +403,111 @@ export function BillsView({
     void settleRow(key, draft, buildBillExpense);
   }
 
-  async function removeBill(paymentId: number | string) {
+  function postingDateField(key: string) {
+    const attemptedDate = settlementDrafts[key]?.transactionDate;
+    return (
+      <label className="grid min-w-0 grid-cols-1 gap-1 font-medium">
+        Date you paid
+        <input
+          className={fieldClass}
+          type="date"
+          max={asOf}
+          value={attemptedDate ?? postingDates[key] ?? asOf}
+          disabled={attemptedDate != null}
+          onChange={(event) => setPostingDates((current) => ({ ...current, [key]: event.target.value }))}
+        />
+      </label>
+    );
+  }
+
+  async function saveOccurrenceAmount(event: React.FormEvent<HTMLFormElement>, payment: PaymentItem, slotDate: string) {
+    event.preventDefault();
+    if (payment.id == null) return;
+    const form = event.currentTarget;
+    const key = paymentOccurrenceKey(payment.id, slotDate);
+    const amountCents = parseDollarsToCents(String(new FormData(form).get("amount") ?? ""));
+    const result = changeBillOccurrenceAmount(state, payment.id, slotDate, amountCents ?? 0);
+    if (!result.ok) {
+      setAmountErrors((current) => ({ ...current, [key]: result.error }));
+      return;
+    }
+    const saved = await onEdit(result, `bills:amount:${key}`);
+    if (!saved.ok) {
+      setAmountErrors((current) => ({ ...current, [key]: saved.error }));
+      return;
+    }
+    setAmountErrors((current) => withoutDraft(current, key));
+    const owner = form.closest("details");
+    if (owner) {
+      owner.open = false;
+      owner.querySelector("summary")?.focus();
+    }
+    setBillNotice(`Updated the amount for ${payment.name} due ${formatDateLabel(slotDate)}.`);
+  }
+
+  async function removeBill(paymentId: number | string, billName: string) {
     // The last separator belongs to the slot date; imported payment IDs are opaque.
     const draftKeys = [
       ...new Set([...Object.keys(moveDrafts), ...Object.keys(resolutionChoices), ...Object.keys(settlementDrafts)]),
     ].filter((key) => key.slice(0, key.lastIndexOf("::")) === String(paymentId));
-    if (draftKeys.length && !window.confirm("Removing this bill also discards its unsaved drafts. Remove it?")) return;
+    const draftWarning = draftKeys.length ? " This also discards its unsaved drafts." : "";
+    if (!window.confirm(`Remove ${billName} from your plan?${draftWarning}`)) return;
     if (!(await onEdit(removePayment(state, paymentId))).ok) return;
     for (const key of draftKeys) {
       clearSlotDrafts(key);
+    }
+    setBillNotice(`Removed ${billName} from your plan.`);
+  }
+
+  function openBillEditor(payment: PaymentItem, copying: boolean) {
+    if (payment.id == null) return;
+    setBillDraftError(null);
+    setBillNotice("");
+    setBillDraft({
+      id: payment.id,
+      copying,
+      name: copying ? `${payment.name} (copy)` : payment.name,
+      amount: formatDollarsInput(payment.amount_cents),
+      recurrence: payment.recurrence,
+      dueDay: String(payment.due_day ?? Number(payment.due_date?.slice(-2) ?? 15)),
+      dueDate: copying && (!payment.due_date || payment.due_date < asOf) ? asOf : payment.due_date ?? asOf,
+      interval: String(payment.interval_days ?? 10),
+      autoWithdraw: payment.is_auto_withdraw ?? false,
+      asOf,
+    });
+  }
+
+  function closeBillEditor() {
+    if (billDraftSaving) return;
+    onDiscardDraft("bills:edit");
+    setBillDraft(null);
+  }
+
+  async function saveBillDraft(event: React.FormEvent) {
+    event.preventDefault();
+    if (!billDraft || billDraftSaving) return;
+    const amountCents = parseDollarsToCents(billDraft.amount);
+    if (amountCents === null || amountCents <= 0) {
+      setBillDraftError("Enter a bill amount greater than zero.");
+      return;
+    }
+    const details = { ...billDraft, dueDay: Number(billDraft.dueDay), intervalDays: Number(billDraft.interval), amountCents };
+    const result = billDraft.copying ? addBill(state, details) : editBill(state, billDraft.id, details);
+    if (!result.ok) {
+      setBillDraftError(result.error);
+      return;
+    }
+    setBillDraftSaving(true);
+    try {
+      const saved = await onEdit(result, "bills:edit");
+      if (!saved.ok) {
+        setBillDraftError(saved.error);
+        return;
+      }
+      setBillDraft(null);
+      setBillNotice(`${billDraft.copying ? "Added" : "Saved changes to"} ${billDraft.name.trim()}.`);
+    } finally {
+      setBillDraftSaving(false);
     }
   }
 
@@ -301,6 +527,7 @@ export function BillsView({
       asOf: monthlyAnchorAsOf ?? asOf,
       dueDate: submittedDueDate,
       autoWithdraw: auto,
+      intervalDays: Number(interval),
     });
     if (!result.ok) {
       setError(result.error);
@@ -318,6 +545,8 @@ export function BillsView({
     }
     setError(null);
     setName("");
+    setAmount("");
+    setBillNotice(`Added ${name.trim()}.`);
     // A fresh default stays live; an explicitly typed date remains in its input.
     setImplicitDueDate(null);
     setMonthlyAnchorAsOf(null);
@@ -325,6 +554,7 @@ export function BillsView({
 
   return (
     <div className="space-y-6">
+      <Button type="button" variant="quiet" onClick={() => addBillField.current?.focus()}>Add or manage bills</Button>
       {overdue.count > 0 && (
         <Notice tone="warning" title={`${overdue.count} past-due ${overdue.count === 1 ? "bill" : "bills"} to review`}>
           They total {formatMoney(overdue.total_cents)}
@@ -348,14 +578,14 @@ export function BillsView({
             exact schedule still uses the amounts below.
           </p>
         ) : (
-          <p className="mb-3 text-sm text-muted">Bill amounts are treated as exact in the current assumptions.</p>
+          <p className="mb-3 text-sm text-muted">The forecast uses the amounts you entered.</p>
         )}
         {upcoming.length === 0 ? (
           <p className="text-sm text-muted">No bills are scheduled in this window.</p>
         ) : (
           <ul className="divide-y divide-line">
             {upcoming.map((event, index) => (
-              <li key={`${event.date}-${event.name}-${index}`} className="grid gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)]">
+              <li key={`${event.date}-${event.name}-${index}`} className="grid min-w-0 grid-cols-1 gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)]">
                 <div className="min-w-0">
                   <p className="break-words font-medium">{event.name}</p>
                   <p className="text-muted">
@@ -386,7 +616,7 @@ export function BillsView({
         >
           <ul className="divide-y divide-line">
             {debtMinimums.map((minimum, index) => (
-              <li key={`${minimum.liability_id}-${minimum.date}-${index}`} className="grid gap-1 py-3 text-sm sm:grid-cols-[1fr_auto]">
+              <li key={`${minimum.liability_id}-${minimum.date}-${index}`} className="grid min-w-0 grid-cols-1 gap-1 py-3 text-sm sm:grid-cols-[1fr_auto]">
                 <div>
                   <p className="font-medium">{minimum.name}</p>
                   <p className="text-muted">
@@ -403,7 +633,7 @@ export function BillsView({
       )}
 
       <details className="workspace-panel group">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 font-semibold [&::-webkit-details-marker]:hidden">
+        <summary ref={historySummary} className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 font-semibold [&::-webkit-details-marker]:hidden">
           <span>Payment history</span>
           <span className="flex items-center gap-2 text-sm font-normal text-muted">
             {paidHistory.length} marked paid <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
@@ -415,25 +645,45 @@ export function BillsView({
           <ul className="mt-2 divide-y divide-line">
             {paidHistory.map(({ entry, payment, expense }) => (
               <li key={paymentOccurrenceKey(entry.payment_id, entry.original_due_date ?? entry.due_date)}
-                className="grid gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
+                className="grid min-w-0 grid-cols-1 gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
                 <div className="min-w-0">
                   <p className="break-words font-semibold">{payment?.name ?? "Archived bill"}</p>
                   <p className="text-muted">Due {formatDateLabel(entry.due_date)} · Marked paid</p>
                 </div>
-                <p className="min-w-0 break-words tabular-nums sm:text-right">
-                  {expense ? `${formatMoney(expense.amount_cents)} on ${formatDateLabel(expense.date)}` : "No linked expense"}
-                </p>
+                <div className="min-w-0 break-words tabular-nums sm:text-right">
+                  {expense ? (
+                    <p>{formatMoney(expense.amount_cents)} on {formatDateLabel(expense.date)}</p>
+                  ) : (
+                    <>
+                      <p>No linked expense</p>
+                      <Button
+                        type="button"
+                        variant="quiet"
+                        aria-label={`Reopen payment for ${payment?.name ?? "archived bill"}`}
+                        onClick={async () => {
+                          const slotDate = entry.original_due_date ?? entry.due_date;
+                          if ((await onEdit(reopenBillWithoutExpense(state, entry.payment_id, slotDate))).ok) {
+                            historySummary.current?.focus();
+                          }
+                        }}
+                      >
+                        Reopen payment
+                      </Button>
+                    </>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
         )}
       </details>
 
-      <Panel title="Recurring bills" lede="Add a payment you make regularly. Deleting it removes it from the plan. It does not cancel a payment at a bank.">
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
+      <Panel title="Manage bills" lede="Add a bill or subscription, or choose Edit to correct a bill in your plan.">
+        <form onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="text-sm font-medium sm:col-span-2">
             Bill name
             <input
+              ref={addBillField}
               className={`${fieldClass} mt-1`}
               placeholder="e.g. Electric Bill, Rent, Netflix"
               value={name}
@@ -444,35 +694,23 @@ export function BillsView({
             Amount ($)
             <input className={`${fieldClass} mt-1`} type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </label>
-          <label className="text-sm font-medium">
-            How often
-            <select className={`${fieldClass} mt-1`} value={recurrence} onChange={(e) => setRecurrence(e.target.value as PaymentItem["recurrence"])}>
-              <option>Monthly</option>
-              <option>Weekly</option>
-              <option>Bi-weekly</option>
-              <option>One-time</option>
-            </select>
-          </label>
-          {recurrence === "Monthly" ? (
-            <label className="text-sm font-medium">
-              Due day (1-31)
-              <input className={`${fieldClass} mt-1`} type="number" min="1" max="31" value={dueDay} onChange={(e) => {
-                setDueDay(e.target.value);
+          <BillScheduleFields
+            value={{ recurrence, dueDay, dueDate, interval }}
+            asOf={monthlyAnchorAsOf ?? asOf}
+            amount={amount}
+            onChange={(changed) => {
+              if (changed.recurrence !== undefined) setRecurrence(changed.recurrence);
+              if (changed.dueDay !== undefined) {
+                setDueDay(changed.dueDay);
                 setMonthlyAnchorAsOf(null);
-              }} />
-              {/^(?:[1-9]|[12][0-9]|3[01])$/.test(dueDay) && (
-                <span className="mt-1 block font-normal text-muted">First due {formatDateLabel(firstMonthlyBillDate(monthlyAnchorAsOf ?? asOf, Number(dueDay)))}</span>
-              )}
-            </label>
-          ) : (
-            <label className="text-sm font-medium">
-              Next date
-              <input className={`${fieldClass} mt-1`} type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-            </label>
-          )}
+              }
+              if (changed.dueDate !== undefined) setDueDate(changed.dueDate);
+              if (changed.interval !== undefined) setInterval(changed.interval);
+            }}
+          />
           <label className="flex min-h-11 items-center gap-2 text-sm sm:col-span-2">
             <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-            This leaves the account without a separate reminder
+            I pay this automatically
           </label>
           {error && (
             <p className="text-sm text-danger sm:col-span-2" role="alert">
@@ -480,40 +718,91 @@ export function BillsView({
             </p>
           )}
           <div className="sm:col-span-2">
-            <Button type="submit">Add Recurring Bill</Button>
+            <Button type="submit">Add bill</Button>
           </div>
         </form>
+        <p className="mt-3 text-sm text-muted empty:hidden" role="status">{billNotice}</p>
         <ul className="mt-4 divide-y divide-line">
-          {state.payments.map((payment) => (
+          {state.payments.map((payment) => {
+            const hasHistory = billsWithHistory.has(String(payment.id));
+            return (
             <li key={String(payment.id)} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
               <div className="min-w-0">
                 <p className="break-words font-medium">{payment.name}</p>
                 <p className="text-muted">
-                  {payment.recurrence}
+                  {billFrequencyLabel(payment.recurrence, payment.interval_days)}
                   {payment.recurrence === "Monthly" && payment.due_day ? ` · due day ${payment.due_day}` : ""}
                   {payment.due_date ? ` · ${payment.recurrence === "One-time" ? "on" : "starts"} ${formatDateLabel(payment.due_date)}` : ""}
                   {payment.is_auto_withdraw ? " · you marked this as leaving on its own" : " · amount you entered"}
                 </p>
+                {hasHistory && <p className="text-muted">This bill has payment history.</p>}
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <span className="min-w-0 break-words tabular-nums font-semibold">{formatMoney(payment.amount_cents)}</span>
-                <Button
-                  type="button"
-                  variant="quiet"
-                  onClick={() => void removeBill(payment.id ?? "")}
-                >
-                  Remove {payment.name}
+                <Button type="button" variant="quiet" aria-label={`Edit ${payment.name}`}
+                  aria-haspopup="dialog" onClick={() => openBillEditor(payment, false)}>
+                  Edit
                 </Button>
+                <Button type="button" variant="quiet" aria-label={`Duplicate ${payment.name}`}
+                  aria-haspopup="dialog" onClick={() => openBillEditor(payment, true)}>
+                  Duplicate
+                </Button>
+                {!hasHistory && (
+                  <Button type="button" variant="quiet" aria-label={`Remove ${payment.name}`}
+                    onClick={() => void removeBill(payment.id ?? "", payment.name)}>
+                    Remove
+                  </Button>
+                )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
+        <dialog ref={editor} aria-labelledby="bill-editor-title"
+          onCancel={(event) => { event.preventDefault(); closeBillEditor(); }}
+          className="fixed inset-0 m-0 h-[100dvh] max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent p-0 text-ink backdrop:bg-black/50">
+          {billDraft && (
+            <form onSubmit={saveBillDraft}
+              className="absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-2xl border border-line bg-surface shadow-xl sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-full sm:max-w-md sm:rounded-none sm:border-y-0 sm:border-r-0">
+              <h2 id="bill-editor-title" className="border-b border-line px-4 py-3 text-lg font-semibold">
+                {billDraft.copying ? "Duplicate bill" : "Edit bill"}
+              </h2>
+              <div className="grid min-h-0 gap-3 overflow-y-auto px-4 py-4">
+                <label className="text-sm font-medium">
+                  Bill name
+                  <input ref={billNameField} className={`${fieldClass} mt-1`} value={billDraft.name}
+                    onChange={(event) => setBillDraft({ ...billDraft, name: event.target.value })} />
+                </label>
+                <label className="text-sm font-medium">
+                  Amount ($)
+                  <input className={`${fieldClass} mt-1`} inputMode="decimal" value={billDraft.amount}
+                    onChange={(event) => setBillDraft({ ...billDraft, amount: event.target.value })} />
+                </label>
+                {!billDraft.copying && billsWithHistory.has(String(billDraft.id)) && (
+                  <p className="text-sm text-muted">Amount changes apply to upcoming payments without a saved amount. Recorded amounts stay the same.</p>
+                )}
+                <BillScheduleFields value={billDraft} asOf={billDraft.asOf} amount={billDraft.amount}
+                  onChange={(changed) => setBillDraft({ ...billDraft, ...changed })} />
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={billDraft.autoWithdraw}
+                    onChange={(event) => setBillDraft({ ...billDraft, autoWithdraw: event.target.checked })} />
+                  I pay this automatically
+                </label>
+                {billDraftError && <p className="text-sm text-danger" role="alert">{billDraftError}</p>}
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3">
+                <Button type="button" variant="quiet" disabled={billDraftSaving} onClick={closeBillEditor}>Cancel</Button>
+                <Button type="submit" disabled={billDraftSaving}>{billDraft.copying ? "Add bill copy" : "Save bill"}</Button>
+              </div>
+            </form>
+          )}
+        </dialog>
         {(billSlots.length > 0 || retainedMoves.length > 0 || retainedSettlements.length > 0) && (
           <div className="mt-6 border-t border-line pt-4">
             <h3 className="font-semibold">Record or move a payment</h3>
             <p className="mt-1 text-sm text-muted">
               Marking an ordinary bill paid records an expense dated the day you submit Mark paid; a retry keeps
-              that same posting date.
+              that same posting date. You can also record an earlier payment date.
                For a past bill with no linked bill record, choose what happened: link the full posted
               expense if it is already in Money, mark it paid without a debit when the payment is already reflected
               in the cash you entered (for example, it is in “Money you have now”), or record a new expense only if
@@ -521,7 +810,7 @@ export function BillsView({
               to update the amount still owed in Plan.
             </p>
             <ul className="mt-2 divide-y divide-line">
-              {billSlots.map(({ payment, slotDate, dueDate }) => {
+              {billSlots.map(({ payment, slotDate, dueDate, amountCents }) => {
                 if (payment.id === undefined) return null;
                 const paymentId = payment.id;
                 const key = paymentOccurrenceKey(paymentId, slotDate);
@@ -536,10 +825,10 @@ export function BillsView({
                 const choice = linkChoices[key] ?? "";
                 const dueLabel = formatDateLabel(dueDate);
                 return (
-                  <li key={key} aria-label={`${payment.name} due ${dueLabel}`} className="grid gap-2 py-3 text-sm">
-                    <span>{payment.name} · due {dueLabel} · {formatMoney(payment.amount_cents)}</span>
+                  <li key={key} aria-label={`${payment.name} due ${dueLabel}`} className="grid min-w-0 grid-cols-1 gap-2 py-3 text-sm">
+                    <span>{payment.name} · due {dueLabel} · {formatMoney(amountCents)}</span>
                     {isUnresolved && (
-                      <fieldset className="grid gap-2 rounded-lg border border-line p-3">
+                      <fieldset className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-line p-3">
                         <legend className="px-1 font-medium">What happened to this bill?</legend>
                         <p className="text-muted">
                            No linked bill record exists for this bill. That does not prove no payment was
@@ -585,7 +874,7 @@ export function BillsView({
                                 disabled={!choice || settlingKey !== null}
                                 onClick={() => void settleRow(
                                   key,
-                                  settlementDraft(payment, slotDate, key, "link"),
+                                  settlementDraft(payment, slotDate, key, "link", amountCents),
                                    () => linkPostedExpenseToPastBill(state, paymentId, slotDate, choice, asOf),
                                 )}
                               >
@@ -619,7 +908,7 @@ export function BillsView({
                                 disabled={settlingKey !== null}
                                 onClick={() => void settleRow(
                                   key,
-                                  settlementDraft(payment, slotDate, key, "reflected"),
+                                  settlementDraft(payment, slotDate, key, "reflected", amountCents),
                                    () => markPastBillPaidWithoutExpense(state, paymentId, slotDate, asOf),
                                 )}
                               >
@@ -643,12 +932,9 @@ export function BillsView({
                         {resolution === "new" && (
                           <div className="grid gap-2 pl-6">
                             <p className="text-muted">
-                              Recording adds a {formatMoney(payment.amount_cents)} expense dated{" "}
-                              {formatDateLabel(settlementAttempt?.transactionDate ?? asOf)}
-                              {settlementAttempt?.transactionDate ? "; a retry keeps that attempted posting date" : ""}. To record
-                              a different date instead, add the expense in Money and then link it. Do not do either
-                              if your current cash already reflects the payment.
+                              Recording adds a {formatMoney(amountCents)} expense to Money and lowers your cash balance.
                             </p>
+                            {postingDateField(key)}
                             <label className="flex items-start gap-2">
                               <input
                                 type="checkbox"
@@ -666,7 +952,7 @@ export function BillsView({
                                 disabled={!confirmNewExpense[key] || settlingKey !== null}
                                 onClick={() => void settleRow(
                                   key,
-                                  settlementDraft(payment, slotDate, key, "new"),
+                                  settlementDraft(payment, slotDate, key, "new", amountCents, postingDates[key]),
                                   buildBillExpense,
                                 )}
                               >
@@ -685,7 +971,7 @@ export function BillsView({
                           disabled={settlingKey !== null}
                           onClick={() => void settleRow(
                             key,
-                            settlementDraft(payment, slotDate, key, "paid"),
+                            settlementDraft(payment, slotDate, key, "paid", amountCents),
                             buildBillExpense,
                           )}
                         >
@@ -700,7 +986,7 @@ export function BillsView({
                           retainMove({
                             paymentId,
                             name: payment.name,
-                            amountCents: payment.amount_cents,
+                            amountCents,
                             slotDate,
                             destination: event.target.value,
                           })
@@ -714,7 +1000,7 @@ export function BillsView({
                           void moveRow({
                             paymentId,
                             name: payment.name,
-                            amountCents: payment.amount_cents,
+                            amountCents,
                             slotDate,
                             destination: selectedDate,
                           })
@@ -728,6 +1014,59 @@ export function BillsView({
                         </Button>
                       )}
                     </div>
+                    {!isUnresolved && (
+                      <details>
+                        <summary className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+                          <ChevronDown size={16} aria-hidden="true" /> Record a payment from another date
+                        </summary>
+                        <div className="grid min-w-0 max-w-sm grid-cols-1 gap-2 py-2">
+                          <p className="text-muted">Record this expense if your current balance still includes the money you paid.</p>
+                          {postingDateField(key)}
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              type="button"
+                              variant="quiet"
+                              disabled={settlingKey !== null}
+                              onClick={() => void settleRow(
+                                key,
+                                settlementDraft(payment, slotDate, key, "paid", amountCents, postingDates[key]),
+                                buildBillExpense,
+                              )}
+                            >
+                              Record dated payment
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="quiet"
+                              disabled={settlingKey !== null}
+                              onClick={() => void settleRow(
+                                key,
+                                settlementDraft(payment, slotDate, key, "reflected", amountCents),
+                                () => markUpcomingBillPaidWithoutExpense(state, paymentId, slotDate, asOf),
+                              )}
+                            >
+                              Payment is already in my balance
+                            </Button>
+                          </div>
+                        </div>
+                      </details>
+                    )}
+                    {!isUnresolved && (
+                      <details>
+                        <summary className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+                          <ChevronDown size={16} aria-hidden="true" /> Change this payment amount
+                        </summary>
+                        <form className="grid max-w-sm gap-2 py-2" onSubmit={(event) => void saveOccurrenceAmount(event, payment, slotDate)}>
+                          <label className="text-sm font-medium">
+                            New payment amount ($)
+                            <input className={`${fieldClass} mt-1`} name="amount" inputMode="decimal"
+                              key={amountCents} defaultValue={formatDollarsInput(amountCents)} />
+                          </label>
+                          {amountErrors[key] && <p className="text-sm text-danger" role="alert">{amountErrors[key]}</p>}
+                          <div><Button type="submit" variant="quiet">Save payment amount</Button></div>
+                        </form>
+                      </details>
+                    )}
                     {settlementAttempt && (
                       <div className="rounded-lg border border-warning bg-warning-soft p-2">
                         <p className="text-muted">
@@ -769,7 +1108,7 @@ export function BillsView({
                     const slotLabel = `${draft.name}, original slot ${formatDateLabel(draft.slotDate)}`;
                     const missingPayment = !paymentIds.has(String(draft.paymentId));
                     return (
-                      <li key={key} aria-label={`Kept move for ${slotLabel}`} className="grid gap-2 py-3 text-sm">
+                      <li key={key} aria-label={`Kept move for ${slotLabel}`} className="grid min-w-0 grid-cols-1 gap-2 py-3 text-sm">
                         <span>
                           {draft.name} · original slot {formatDateLabel(draft.slotDate)} ({draft.slotDate}) ·{" "}
                           {formatMoney(draft.amountCents)}
@@ -824,7 +1163,7 @@ export function BillsView({
                       draft.treatment === "paid" &&
                       draft.transactionDate !== null;
                     return (
-                      <li key={key} aria-label={`Kept payment for ${slotLabel}`} className="grid gap-2 py-3 text-sm">
+                      <li key={key} aria-label={`Kept payment for ${slotLabel}`} className="grid min-w-0 grid-cols-1 gap-2 py-3 text-sm">
                         <span>
                           {draft.name} · original slot {formatDateLabel(draft.slotDate)} ({draft.slotDate}) ·{" "}
                           {formatMoney(draft.amountCents)}

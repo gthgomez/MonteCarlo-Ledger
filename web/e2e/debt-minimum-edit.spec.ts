@@ -1,0 +1,40 @@
+import { expect, test } from "@playwright/test";
+
+test("changing a required debt payment changes available cash without posting an expense", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2027-01-10T12:00:00Z"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enter my own numbers" }).click();
+  await page.getByLabel("Money you have now ($)").fill("500");
+  await page.getByRole("button", { name: "Save and show my plan" }).click();
+  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await page.getByLabel(/Plan window/).fill("30");
+  await page.getByRole("button", { name: "Update results" }).click();
+  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
+  await page.getByLabel("Debt name").fill("Synthetic loan");
+  await page.getByLabel("Amount still owed ($)").fill("300");
+  await page.getByLabel("Interest rate (%)").fill("0");
+  await page.getByLabel("Minimum payment ($)").fill("300");
+  await page.getByLabel(/Usual payment day/).fill("15");
+  await page.getByRole("button", { name: "Add debt", exact: true }).click();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const exactLow = page.getByRole("heading", { name: "Lowest point if the schedule is exact" }).locator("..").locator("p").first();
+  await expect(exactLow).toHaveText("$200.00");
+
+  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
+  const editor = page.getByText("Change required payment", { exact: true });
+  await expect(editor).toBeVisible({ timeout: 3_000 });
+  await editor.click();
+  await page.getByLabel("Required payment for Synthetic loan ($)").fill("150");
+  await page.getByRole("button", { name: "Save required payment", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: /Updated the required payment/ })).toBeVisible();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(exactLow).toHaveText("$350.00");
+  await page.reload();
+  await expect(exactLow).toHaveText("$350.00");
+  const ledger = await page.evaluate(() => JSON.parse(localStorage.getItem("montecarlo_ledger_state_v2")!));
+  expect(ledger.current_balance_cents).toBe(50_000);
+  expect(ledger.transactions).toHaveLength(1);
+  expect(ledger.liabilities[0]).toMatchObject({ balance_cents: 30_000, min_payment_cents: 15_000 });
+});

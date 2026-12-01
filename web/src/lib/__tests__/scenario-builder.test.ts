@@ -735,3 +735,29 @@ test("projected debt minimums match the cash events without altering the contrac
     },
   ]);
 });
+
+test("dated nonmonthly and custom bills land on exact independently calculated days", () => {
+  const state: LedgerState = {
+    version: "2.3", updated_at: "2027-01-01T00:00:00Z", current_balance_cents: 0,
+    transactions: [], incomes: [], liabilities: [], bill_occurrences: [],
+    payments: [
+      { id: "quarter", name: "Water", amount_cents: 12_000, recurrence: "Quarterly", due_date: "2027-01-31" },
+      { id: "half", name: "Insurance", amount_cents: 60_000, recurrence: "Semiannual", due_date: "2027-02-28", due_day: 31 },
+      { id: "year", name: "Annual", amount_cents: 9_900, recurrence: "Annual", due_date: "2028-02-29" },
+      { id: "twice", name: "Biweekly is different", amount_cents: 500, recurrence: "Semi-monthly", due_date: "2027-01-15", due_day: 15 },
+      { id: "custom", name: "Custom", amount_cents: 2_300, recurrence: "Custom", due_date: "2027-01-31", interval_days: 45 },
+      { id: "every-other", name: "Bi-monthly", amount_cents: 1_500, recurrence: "Bi-monthly", due_date: "2027-01-31" },
+    ],
+  };
+  const rows = projectBillPayments(state, "2027-01-01", "2027-11-01").events;
+  const dates = (name: string) => rows.filter((row) => row.name === name).map((row) => row.date);
+  assert.deepEqual(dates("Water"), ["2027-01-31", "2027-04-30", "2027-07-31", "2027-10-31"]);
+  assert.deepEqual(dates("Insurance"), ["2027-02-28", "2027-08-31"]);
+  assert.equal(rows.filter((row) => row.name === "Insurance").reduce((sum, row) => sum + row.amount_cents, 0), -120_000);
+  assert.deepEqual(dates("Bi-monthly"), ["2027-01-31", "2027-03-31", "2027-05-31", "2027-07-31", "2027-09-30"]);
+  assert.deepEqual(dates("Biweekly is different").slice(0, 6), ["2027-01-15", "2027-01-31", "2027-02-15", "2027-02-28", "2027-03-15", "2027-03-31"]);
+  assert.deepEqual(dates("Custom").slice(0, 4), ["2027-01-31", "2027-03-17", "2027-05-01", "2027-06-15"]);
+  assert.deepEqual(projectBillPayments(state, "2028-01-01", "2032-03-01").events.filter(
+    (row) => row.name === "Annual",
+  ).map((row) => row.date), ["2028-02-29", "2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]);
+});

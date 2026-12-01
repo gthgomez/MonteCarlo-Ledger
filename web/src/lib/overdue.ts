@@ -32,7 +32,7 @@ export function computeOverdueObligations(
   for (const occ of state.bill_occurrences) {
     if (occ.paid) continue;
     if (!(occ.due_date < asOf)) continue;
-    const amount = amountByPayment.get(String(occ.payment_id));
+    const amount = occ.amount_cents ?? amountByPayment.get(String(occ.payment_id));
     if (amount === undefined) continue;
     count += 1;
     total += amount;
@@ -44,12 +44,12 @@ export function computeOverdueObligations(
   for (const slot of unresolvedPastBillSlots(state, asOf)) {
     if (slot.payment.recurrence === "One-time") {
       unresolvedCount += 1;
-      unresolvedTotal += slot.payment.amount_cents;
+      unresolvedTotal += slot.amountCents;
     } else {
       unresolvedRecurring += 1;
     }
     count += 1;
-    total += slot.payment.amount_cents;
+    total += slot.amountCents;
     if (earliest === null || slot.dueDate < earliest) earliest = slot.dueDate;
   }
   const assessment: OverdueAssessment = { count, total_cents: total, earliest_date: earliest };

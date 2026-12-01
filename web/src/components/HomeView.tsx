@@ -388,7 +388,7 @@ export function HomeView({
             <p className="text-sm text-muted">Opening balance date: {formatDateLabel(pinnedOpeningAsOf)}.</p>
           )}
           <h3 className="border-t border-line pt-3 text-sm font-semibold">2. Upcoming income <span className="font-normal text-muted">· Optional</span></h3>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block text-sm font-medium">
               Paycheck name
               <input className={`${fieldClass} mt-1`} value={incomeName} onChange={(e) => setIncomeName(e.target.value)} placeholder="Job" />
@@ -419,7 +419,7 @@ export function HomeView({
             </label>
           </div>
           <h3 className="border-t border-line pt-3 text-sm font-semibold">3. Regular bills <span className="font-normal text-muted">· Optional</span></h3>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block text-sm font-medium">
               A regular bill
               <input className={`${fieldClass} mt-1`} value={billName} onChange={(e) => setBillName(e.target.value)} placeholder="Rent" />
@@ -464,8 +464,8 @@ export function HomeView({
         </Notice>
       )}
 
-      {forecast && <ForecastBody forecast={forecast} onNavigate={onNavigate} saving={saving} />}
-      <section className="workspace-panel">
+      {forecast && !(usingDemo && open) && <ForecastBody forecast={forecast} onNavigate={onNavigate} saving={saving} />}
+      <section className="workspace-panel" hidden={usingDemo && open}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">Recent activity</h2>
           <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("money")}>

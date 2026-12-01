@@ -36,10 +36,11 @@ def handle_mark_paid():
             else:
                 print(f"Marking the bill due on {format_date_display(occurrence.due_date)} as paid.")
 
+            scheduled_amount = occurrence.amount if occurrence and occurrence.amount is not None else payment.amount
             amt = prompt_user(
                 f"Amount paid for {payment.name}",
                 "money",
-                default=f"{budget_engine.from_cents(payment.amount):.2f}",
+                default=f"{budget_engine.from_cents(scheduled_amount):.2f}",
             )
             category = prompt_user("Reporting Category", default="Bills")
 
@@ -53,17 +54,7 @@ def handle_mark_paid():
             else:
                 db_manager.add_transaction(-amt, category, f"Paid {payment.name}", t_type="Expense")
 
-            if payment.recurrence == "One-time":
-                cprint(
-                    f"\n This was a one-time bill. Would you like to remove '{payment.name}' "
-                    "from your list of bills?",
-                    Theme.CYAN,
-                )
-                if input(" Delete it? (y/n): ").lower() == "y":
-                    db_manager.delete_payment(payment.id)
-                    cprint(" Bill removed.", Theme.DIM)
             cprint("\n Success: Payment recorded! ✅", Theme.GREEN)
-            wait_for_user()
             wait_for_user()
     except CancelInput:
         print("\n(Cancelled)")
@@ -106,6 +97,7 @@ def handle_manage_payments():
 
 
 def manage_payments_menu():
+    editable_recurrences = {"Monthly", "Weekly", "Bi-weekly", "One-time"}
     while True:
         try:
             clear_screen()
@@ -118,6 +110,18 @@ def manage_payments_menu():
                 if payment.recurrence == "Monthly":
                     due_day = payment.due_day if payment.due_day is not None else 1
                     info = f"Day {get_ordinal(due_day)}"
+                elif payment.recurrence == "Custom":
+                    due_date = payment.due_date if payment.due_date is not None else "Unknown"
+                    info = f"Every {payment.interval_days or 'unknown'} days from {format_date_display(due_date)}"
+                    if payment.due_day is not None:
+                        info += f" (anchor day {payment.due_day})"
+                elif payment.recurrence in {
+                    "Semi-monthly", "Bi-monthly", "Quarterly", "Semiannual", "Annual",
+                }:
+                    due_date = payment.due_date if payment.due_date is not None else "Unknown"
+                    info = f"From {format_date_display(due_date)}"
+                    if payment.due_day is not None:
+                        info += f" (anchor day {payment.due_day})"
                 else:
                     due_date = payment.due_date if payment.due_date is not None else "Unknown"
                     info = format_date_display(due_date)
@@ -134,6 +138,14 @@ def manage_payments_menu():
                 idx = prompt_user("Enter number to edit", "int")
                 if 1 <= idx <= len(payments):
                     payment = payments[idx - 1]
+                    if payment.recurrence not in editable_recurrences:
+                        cprint(
+                            f" This {payment.recurrence} schedule is viewable but not editable in this CLI. "
+                            "Its amount and recurrence fields were left unchanged.",
+                            Theme.YELLOW,
+                        )
+                        wait_for_user()
+                        continue
                     name = prompt_user("New Name", default=payment.name)
                     amount = prompt_user(
                         "New Amount",
@@ -165,8 +177,12 @@ def manage_payments_menu():
                 if 1 <= idx <= len(payments):
                     payment = payments[idx - 1]
                     if input(f" Delete '{payment.name}'? (y/n): ").lower() == "y":
-                        db_manager.delete_payment(payment.id)
-                        cprint(" Deleted.", Theme.DIM)
+                        try:
+                            db_manager.delete_payment(payment.id)
+                        except ValueError as exc:
+                            cprint(f" Bill not deleted: {exc}", Theme.YELLOW)
+                        else:
+                            cprint(" Deleted.", Theme.DIM)
                         wait_for_user()
             elif choice == "3":
                 break

@@ -5,14 +5,17 @@ import {
   addBill,
   addIncomeSchedule,
   addInstallmentDebt,
+  changeBillOccurrenceAmount,
   aprPercentToBasisPoints,
   createStarterLedger,
   deleteCashTransaction,
   dollarsToCents,
   editCashTransaction,
+  editBill,
   linkPostedExpenseToPastBill as linkPostedExpenseToPastOneTimeBill,
   markBillOccurrencePaid,
   markPastBillPaidWithoutExpense as markPastOneTimeBillPaidWithoutExpense,
+  markUpcomingBillPaidWithoutExpense,
   moveBillOccurrence,
   parseDollarsToCents,
   postedExpenseMatchesForPastBill as postedExpenseMatchesForPastOneTimeBill,
@@ -20,6 +23,7 @@ import {
   recordCashflow,
   recordPaydayReceipt,
   removePayment,
+  reopenBillWithoutExpense,
 } from "../ledger-edits";
 import { SAMPLE_LEDGER_STATE, type LedgerState } from "../types";
 import { transactionSumCents } from "../present";
@@ -122,13 +126,15 @@ test("a monthly bill without a due day is rejected", () => {
   assert.equal(result.ok, false);
 });
 
-test("removing a bill drops its occurrences and leaves the original ledger alone", () => {
+test("a mistaken bill can be removed, but removal cannot erase payment history", () => {
   const before = structuredClone(SAMPLE_LEDGER_STATE);
-  const result = removePayment(SAMPLE_LEDGER_STATE, "pmt-2");
+  const protectedHistory = removePayment(SAMPLE_LEDGER_STATE, "pmt-2");
+  assert.equal(protectedHistory.ok, false);
+  const result = removePayment(SAMPLE_LEDGER_STATE, "pmt-3");
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.equal(result.state.payments.some((payment) => payment.id === "pmt-2"), false);
-  assert.equal(result.state.bill_occurrences.some((row) => row.payment_id === "pmt-2"), false);
+  assert.equal(result.state.payments.some((payment) => payment.id === "pmt-3"), false);
+  assert.equal(result.state.bill_occurrences.some((row) => row.payment_id === "pmt-3"), false);
   assert.deepEqual(SAMPLE_LEDGER_STATE, before);
 });
 
@@ -560,6 +566,25 @@ test("a payment already reflected in starting cash is marked paid without a new 
   assert.deepEqual(retry.state.transactions, before.transactions);
 });
 
+test("reopening an already-reflected bill preserves a moved slot and its exact amount", () => {
+  const state: LedgerState = {
+    ...pastOneTimeState(),
+    version: "2.3",
+    bill_occurrences: [{
+      id: "moved", payment_id: "repair", due_date: "2026-11-20", original_due_date: "2026-11-09",
+      is_user_modified: true, amount_cents: 40_000, paid: false,
+    }],
+  };
+  const marked = markUpcomingBillPaidWithoutExpense(state, "repair", "2026-11-09", AS_OF);
+  assert.ok(marked.ok);
+  assert.deepEqual(marked.state.bill_occurrences, [{ ...state.bill_occurrences[0], paid: true }]);
+  assert.equal(marked.state.current_balance_cents, state.current_balance_cents);
+  const reopened = reopenBillWithoutExpense(marked.state, "repair", "2026-11-09");
+  assert.ok(reopened.ok);
+  assert.deepEqual(reopened.state.bill_occurrences, state.bill_occurrences);
+  assert.deepEqual(reopened.state.transactions, state.transactions);
+});
+
 test("marking a payment reflected fails closed outside unresolved past one-time slots", () => {
   const state = pastOneTimeState();
   state.current_balance_cents = 100_000;
@@ -925,4 +950,47 @@ test("deleting a moved settlement reopens it in place, then settles and repeats 
   assert.equal(reopenedAgain.state.bill_occurrences[0].transaction_id, null);
   assert.equal(reopenedAgain.state.bill_occurrences[0].original_due_date, "2027-01-15");
   assert.equal(transactionSumCents(reopenedAgain.state.transactions), reopenedAgain.state.current_balance_cents);
+});
+
+test("a one-payment correction preserves the schedule through settlement, price change and reversal", () => {
+  const original = occurrenceState();
+  const override = changeBillOccurrenceAmount(original, "pmt-1", "2027-01-15", 3_500);
+  assert.ok(override.ok);
+  assert.deepEqual(buildScenarioFromLedger(override.state, "2027-01-01", 60).events.map(
+    ({ date, amount_cents }: { date: string; amount_cents: number }) => [date, amount_cents],
+  ), [["2027-01-15", -3_500], ["2027-02-15", -2_000]]);
+  const settled = markBillOccurrencePaid(override.state, "pmt-1", "2027-01-15", "2027-01-13");
+  assert.ok(settled.ok);
+  assert.equal(settled.state.current_balance_cents, 6_500);
+  const edited = editBill(settled.state, "pmt-1", {
+    name: "Corrected rent", amountCents: 2_500, recurrence: "Monthly", dueDay: 15,
+    autoWithdraw: false, asOf: "2027-01-13",
+  });
+  assert.ok(edited.ok);
+  assert.deepEqual(edited.state.bill_occurrences, settled.state.bill_occurrences);
+  assert.deepEqual(edited.state.transactions, settled.state.transactions);
+  const reopened = deleteCashTransaction(edited.state, edited.state.transactions[1].id!);
+  assert.ok(reopened.ok);
+  assert.equal(reopened.state.current_balance_cents, 10_000);
+  assert.deepEqual(buildScenarioFromLedger(reopened.state, "2027-01-13", 48).events.map(
+    ({ date, amount_cents }: { date: string; amount_cents: number }) => [date, amount_cents],
+  ), [["2027-01-15", -3_500], ["2027-02-15", -2_500]]);
+  assert.equal(original.bill_occurrences.length, 0);
+});
+
+test("editing a monthly due day never charges the already-paid month again", () => {
+  const before = occurrenceState();
+  const paid = markBillOccurrencePaid(before, "pmt-1", "2027-01-15", "2027-01-10");
+  assert.ok(paid.ok);
+  const changed = editBill(paid.state, "pmt-1", {
+    name: "Rent", amountCents: 2_000, recurrence: "Monthly", dueDay: 21,
+    autoWithdraw: false, asOf: "2027-01-10",
+  });
+  assert.ok(changed.ok);
+  assert.equal(changed.state.payments[0].due_date, "2027-02-21");
+  assert.deepEqual(changed.state.bill_occurrences, paid.state.bill_occurrences);
+  assert.deepEqual(changed.state.transactions, paid.state.transactions);
+  assert.deepEqual(buildScenarioFromLedger(changed.state, "2027-01-10", 60).events.map(
+    (row: {date: string}) => row.date,
+  ), ["2027-02-21"]);
 });

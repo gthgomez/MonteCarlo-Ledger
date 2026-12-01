@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional
 
+from .contract import recurrence_dates
+
 
 def get_today() -> datetime:
     """Returns the current date at midnight for comparison. Can be patched in tests."""
@@ -189,6 +191,43 @@ def get_upcoming_schedule(payments: List[Dict], start_date_str: str, end_date_st
                     occurrence = {'date': due.strftime('%Y-%m-%d'), 'name': name, 'amount': amount, 'recurrence': recurrence, 'payment_id': payment_id}
                     schedule.append(occurrence)
                 current_month_start = add_months(current_month_start, 1)
+
+        elif recurrence in {
+            'Semi-monthly', 'Bi-monthly', 'Quarterly', 'Semiannual', 'Annual', 'Custom',
+        }:
+            start = datetime.strptime(pay['due_date'], '%Y-%m-%d').date()
+            if recurrence == 'Custom':
+                interval = pay.get('interval_days')
+                if isinstance(interval, bool) or not isinstance(interval, int) or not 1 <= interval <= 730:
+                    raise ValueError("Custom bills require an interval from 1 to 730 days.")
+                due = start
+                while due < end_date.date():
+                    if due >= start_date.date():
+                        schedule.append({
+                            'date': due.isoformat(), 'name': name, 'amount': amount,
+                            'recurrence': recurrence, 'payment_id': payment_id,
+                        })
+                    due += timedelta(days=interval)
+                continue
+            frequency = {
+                'Semi-monthly': 'semimonthly',
+                'Bi-monthly': 'bimonthly',
+                'Quarterly': 'quarterly',
+                'Semiannual': 'semiannually',
+                'Annual': 'annually',
+            }[recurrence]
+            recurrence_spec = {
+                'frequency': frequency,
+                'start_date': start.isoformat(),
+                'anchor_day': pay.get('due_day') or start.day,
+            }
+            ceiling = end_date.date()
+            for due in recurrence_dates(recurrence_spec, ceiling):
+                if due >= start_date.date():
+                    schedule.append({
+                        'date': due.isoformat(), 'name': name, 'amount': amount,
+                        'recurrence': recurrence, 'payment_id': payment_id,
+                    })
 
     schedule.sort(key=lambda x: x['date'])
     return schedule

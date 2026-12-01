@@ -122,7 +122,7 @@ def _bill_events_from(
             continue
         events.append({
             "date": max(lo, occ["due_date"]),
-            "amount_cents": -int(pmt.amount),
+            "amount_cents": -int(occ.get("amount_cents") or pmt.amount),
             "type": "expense",
             "name": pmt.name,
         })
@@ -312,11 +312,14 @@ def _liability_min_payment_events(
                 if occurrence is not None:
                     if occurrence["paid"]:
                         posted_amount = occurrence.get("transaction_amount")
-                        covered = payment.amount if posted_amount is None else max(0, -posted_amount)
+                        covered = (
+                            int(occurrence.get("amount_cents") or payment.amount)
+                            if posted_amount is None else max(0, -posted_amount)
+                        )
                         paid_coverage = True
                     else:
                         cash_due_iso = occurrence["due_date"]
-                        covered = payment.amount
+                        covered = int(occurrence.get("amount_cents") or payment.amount)
                 elif (payment.id, due_iso) in scheduled_slots:
                     covered = payment.amount
 
