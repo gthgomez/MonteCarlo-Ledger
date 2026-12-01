@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { DEFAULT_ASSUMPTIONS } from "../src/lib/assumptions";
+import { closeWorkspaceMenuIfOpen, cloudVaultTrigger, openSection, tapSection } from "./helpers/nav";
 
 const asOf = "2026-11-10";
 const ledgerKey = "montecarlo_ledger_state_v2";
@@ -48,7 +49,8 @@ test("command search, history, and privacy work using the keyboard", async ({ pa
   await expect(privacy).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Privacy mode is on", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "If every entered date happens" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /^Cloud Vault/ })).toBeDisabled();
+  await expect(await cloudVaultTrigger(page, /^Cloud Vault/)).toBeDisabled();
+  await closeWorkspaceMenuIfOpen(page);
   await privacy.press("Enter");
   await expect(page.getByRole("heading", { name: "If every entered date happens" })).toBeVisible();
 });
@@ -65,7 +67,7 @@ test("a $300 debt minimum leaves $200 of $500, and a what-if never posts a charg
   await page.getByRole("button", { name: "Save and show my plan" }).click();
   await expect(page.getByText("Not enough information to suggest spending", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await openSection(page, "Plan");
   await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
   await page.getByLabel("Debt name").fill("Synthetic required minimum");
   await page.getByLabel("Amount still owed ($)").fill("300");
@@ -92,10 +94,10 @@ test("a $300 debt minimum leaves $200 of $500, and a what-if never posts a charg
   await expect(cautious.locator("p").first()).toHaveText("$200.00");
   expect(await readLedger()).toBe(before);
 
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await openSection(page, "Advanced");
   await page.getByLabel("Reserve to subtract from the chosen low point ($)").fill("300");
   await page.getByRole("button", { name: "Update results" }).click();
-  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await openSection(page, "Plan");
   await page.getByLabel("Or type an amount ($)").fill("10");
   await expect(comparison.getByRole("row", { name: /Lowest point/ }).getByRole("cell")).toHaveText(["$200.00", "$190.00"]);
   await expect(page.getByText(/selected modeled low point is below your reserve/)).toBeVisible();
@@ -168,7 +170,7 @@ test("schedules and navigation fit around the floating mobile bar", async ({ pag
   for (const width of [320, 390, 412, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 860 });
     for (const name of ["Home", "Money", "Budget", "Bills", "Plan", "Future", "Advanced"]) {
-      await page.getByRole("button", { name, exact: true }).click();
+      await openSection(page, name);
       await expect(page.getByRole("heading", { name, level: 1, exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth), `${name} at ${width}px`).toBeLessThanOrEqual(width);
     }
@@ -274,7 +276,7 @@ test("mobile navigation stays tappable at 200% text size", async ({ browser, bas
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
       for (const section of ["Future", "Advanced", "Home", "Money", "Bills", "Budget", "Plan"]) {
-        await page.getByRole("button", { name: section, exact: true }).tap();
+        await tapSection(page, section);
         await expect(page.getByRole("heading", { name: section, level: 1, exact: true })).toBeVisible();
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth), {
           message: `${section} should fit a ${width}px viewport with enlarged text`,

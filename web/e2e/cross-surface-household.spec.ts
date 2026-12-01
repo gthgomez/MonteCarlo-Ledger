@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { openSection } from "./helpers/nav";
 
 const fixturePath = path.join(
   __dirname,
@@ -78,7 +79,7 @@ test.describe("cross-surface household rendered views", () => {
     ] as const;
 
     for (const [label, file] of sections) {
-      await page.getByRole("button", { name: label, exact: true }).click();
+      await openSection(page, label);
       await expect(page.getByText("Calculation Failed")).toHaveCount(0);
       if (label === "Future" || label === "Plan") {
         await expect(page.getByText(/Safe to Spend \(P10\)|Cautious amount|Chance of running short|Payoff/i).first()).toBeVisible();
@@ -90,7 +91,7 @@ test.describe("cross-surface household rendered views", () => {
     }
 
     // Plan debt tab states the cash-flow caveat and still computes.
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
     await expect(page.getByText("Months to Payoff")).toBeVisible();
     await expect(
@@ -102,7 +103,7 @@ test.describe("cross-surface household rendered views", () => {
     });
 
     // Advanced: seed-bound controls remain visible without promising outcomes.
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(page, "Advanced");
     await expect(page.getByText("Safe to Spend (P10)")).toBeVisible();
   });
 });
@@ -146,7 +147,7 @@ test("an existing bill can be linked to a debt and survives reload", async ({ pa
   await details.press("Enter");
   await expect(page.getByText(/Future income/)).toBeVisible();
   const before = await amount.innerText();
-  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await openSection(page, "Plan");
   await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
   await page.getByLabel("Debt name").fill("Car loan");
   await page.getByLabel("Amount still owed ($)").fill("3000");

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openSection } from "./helpers/nav";
 
 test("changing a required debt payment changes available cash without posting an expense", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2027-01-10T12:00:00Z"));
@@ -6,10 +7,10 @@ test("changing a required debt payment changes available cash without posting an
   await page.getByRole("button", { name: "Enter my own numbers" }).click();
   await page.getByLabel("Money you have now ($)").fill("500");
   await page.getByRole("button", { name: "Save and show my plan" }).click();
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await openSection(page, "Advanced");
   await page.getByLabel(/Plan window/).fill("30");
   await page.getByRole("button", { name: "Update results" }).click();
-  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await openSection(page, "Plan");
   await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
   await page.getByLabel("Debt name").fill("Synthetic loan");
   await page.getByLabel("Amount still owed ($)").fill("300");
@@ -21,7 +22,7 @@ test("changing a required debt payment changes available cash without posting an
   const exactLow = page.getByRole("heading", { name: "Lowest point if the schedule is exact" }).locator("..").locator("p").first();
   await expect(exactLow).toHaveText("$200.00");
 
-  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await openSection(page, "Plan");
   await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
   const editor = page.getByText("Change required payment", { exact: true });
   await expect(editor).toBeVisible({ timeout: 3_000 });

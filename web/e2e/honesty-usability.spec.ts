@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { closeWorkspaceMenuIfOpen, cloudVaultTrigger, openCloudVault, openSection } from "./helpers/nav";
 
 import { LEDGER_STORAGE_KEY } from "../src/lib/persistence";
 import { SAMPLE_LEDGER_STATE, type LedgerState } from "../src/lib/types";
@@ -68,7 +69,7 @@ test("sample data cannot be pushed as the person's ledger", async ({ page }) => 
     if (new URL(request.url()).pathname.startsWith("/api/vault")) vaultCalls.push(request.url());
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /Cloud Vault/ }).click();
+  await openCloudVault(page, /Cloud Vault/);
   await page.getByLabel("Vault Identifier").fill("e2e-demo-not-uploaded");
   await page.getByLabel("Vault Secret Passphrase").fill("synthetic demo guard passphrase");
   page.once("dialog", (dialog) => dialog.dismiss());
@@ -126,8 +127,9 @@ test("the page has one h1 and a visible-name Sync control", async ({ page }) => 
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  const sync = page.getByRole("button", { name: /Cloud Vault/ });
+  const sync = await cloudVaultTrigger(page, /Cloud Vault/);
   await expect(sync).toHaveText(/^(Cloud )?Vault$/, { useInnerText: true });
+  await closeWorkspaceMenuIfOpen(page);
 });
 
 test("the Home lead describes the same horizon as the cautious amount", async ({ page }) => {
@@ -157,7 +159,7 @@ test("a non-P10 rank is not called cautious", async ({ page }) => {
       ],
     })
   );
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await openSection(page, "Advanced");
   await page.getByLabel(/Low-point rank used for the cautious amount/).selectOption("9/10");
   await page.getByRole("button", { name: "Update results" }).click();
   await page.getByRole("button", { name: "Home", exact: true }).click();

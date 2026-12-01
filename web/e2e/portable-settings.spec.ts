@@ -8,6 +8,7 @@ import { LEDGER_STORAGE_KEY } from "../src/lib/persistence";
 import { VAULT_ID_STORAGE_KEY } from "../src/lib/sync-state";
 import { SAMPLE_LEDGER_STATE } from "../src/lib/types";
 import { failNextLedgerWrite } from "./helpers/ledger-lock";
+import { openCloudVault, openSection } from "./helpers/nav";
 
 /**
  * Portable financial-settings recovery.
@@ -28,7 +29,7 @@ function uniqueVaultId(): string {
 }
 
 async function openSync(page: Page): Promise<void> {
-  await page.getByRole("button", { name: /Cloud Vault/ }).click();
+  await openCloudVault(page, /Cloud Vault/);
   await expect(
     page.getByRole("dialog", { name: "Cloud Vault & CLI Synchronization" })
   ).toBeVisible();
@@ -250,7 +251,7 @@ function syntheticGuard(
 test("a recovered vault restores the reserve, plan window, and recommendation inputs", async ({ page, browser }) => {
   await seedSavedLedger(page);
   // Device A: change decision-critical settings through the visible form, then push.
-  await page.getByRole("button", { name: "Advanced" }).click();
+  await openSection(page, "Advanced");
   await page.getByLabel(/Plan window/).fill("45");
   await page.getByLabel(/Reserve to subtract/).fill("300");
   await page.getByRole("button", { name: "Update results" }).click();
@@ -308,7 +309,7 @@ test("an older vault without settings withholds guidance, survives reload, and n
     expect(await storedReview(deviceB.page)).not.toBeNull();
 
     // Navigation and a reload must re-show the review, not silently open guidance.
-    await deviceB.page.getByRole("button", { name: "Advanced" }).click();
+    await openSection(deviceB.page, "Advanced");
     await expectReviewGate(deviceB.page);
     await deviceB.page.getByRole("button", { name: "Home" }).click();
     await expectReviewGate(deviceB.page);

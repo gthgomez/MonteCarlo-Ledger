@@ -10,6 +10,7 @@ import {
   queuedWrites,
   releaseLedgerLock,
 } from "./helpers/ledger-lock";
+import { closeWorkspaceMenuIfOpen, cloudVaultTrigger, openCloudVault } from "./helpers/nav";
 
 /**
  * Focused replacement-safety regressions.
@@ -28,7 +29,7 @@ function uniqueVaultId(): string {
 }
 
 async function openSync(page: Page): Promise<void> {
-  await page.getByRole("button", { name: /Cloud Vault/ }).click();
+  await openCloudVault(page, /Cloud Vault/);
   await expect(
     page.getByRole("dialog", { name: "Cloud Vault & CLI Synchronization" })
   ).toBeVisible();
@@ -282,9 +283,8 @@ test.describe("replacement safety", () => {
 
     await page.reload();
     // The saved id is hydrated after the first render and reopens Sync pre-filled.
-    await expect(
-      page.getByRole("button", { name: `Cloud Vault ${vaultId}` })
-    ).toBeVisible();
+    await expect(await cloudVaultTrigger(page, new RegExp(`^Cloud Vault ${vaultId}$`))).toBeVisible();
+    await closeWorkspaceMenuIfOpen(page);
     await openSync(page);
     await expect(page.getByLabel("Vault Identifier")).toHaveValue(vaultId);
     await closeSync(page);

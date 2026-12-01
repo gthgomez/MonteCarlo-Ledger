@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { openSection } from "./helpers/nav";
 
 // W1 acceptance for docs/campaign/WEB_PYTHON_QUALIFICATION.md.
 //
@@ -118,7 +119,7 @@ test("a first-time household survives onboarding, a linked debt, a decision, a m
 
   // Zero-variance hand-oracle assumptions plus the planned $300 reserve. These are ordinary
   // Advanced controls, not storage injection.
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await openSection(page, "Advanced");
   await page.getByLabel("Plan window (days, 1–730)").fill(String(fixture.assumptions.horizonDays));
   await page.getByLabel("Modeled futures (1–2000)").fill(String(fixture.assumptions.runs));
   await page.getByLabel("Seed").fill(String(fixture.assumptions.seed));
@@ -161,7 +162,7 @@ test("a first-time household survives onboarding, a linked debt, a decision, a m
   await page.getByRole("button", { name: "Add bill" }).click();
   await expect(page.getByRole("button", { name: "Remove Car payment" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await openSection(page, "Plan");
   await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
   await page.getByLabel("Debt name").fill(fixture.household.linked_debt.name);
   await page.getByLabel("Amount still owed ($)").fill("6000");
@@ -205,7 +206,7 @@ test("a first-time household survives onboarding, a linked debt, a decision, a m
 
   // Hypothetical $650 purchase on 2026-03-12: exact cents, direction, and no ledger write.
   const ledgerBeforeDecision = await readRawLedger(page);
-  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await openSection(page, "Plan");
   await page.getByLabel("Or type an amount ($)").fill("650");
   await page.getByLabel("Planned purchase date").fill(purchase.date);
   const comparison = page.getByRole("table", { name: "Current plan compared with this decision" });
@@ -271,7 +272,7 @@ test("a first-time household survives onboarding, a linked debt, a decision, a m
   // Cautious amounts are 47567 - 30000 = 17567 versus 50567 - 30000 = 20567.
   // The ending stays 243567 and both are 0% because zero variance keeps every run positive.
   const ledgerBeforeDelay = await readRawLedger(page);
-  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await openSection(page, "Plan");
   await page.getByRole("tab", { name: /What if payday is late/ }).click();
   const delaySlider = page.getByLabel(/Paycheck arrives late by/);
   await delaySlider.press("Home");
@@ -413,7 +414,7 @@ test("a first-time household survives onboarding, a linked debt, a decision, a m
     afterSettle.low_date_label
   );
 
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await openSection(page, "Advanced");
   await expect(page.getByLabel("Seed")).toHaveValue(String(fixture.assumptions.seed));
   await expect(page.getByLabel("Reserve to subtract from the chosen low point ($)")).toHaveValue("300.00");
   await expect(page.getByText(`${fixture.assumptions.seed} / ${fixture.assumptions.runs} / ${fixture.horizon_days} days`)).toBeVisible();
