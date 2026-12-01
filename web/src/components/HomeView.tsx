@@ -1,7 +1,27 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarDays, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Bell,
+  CalendarDays,
+  Car,
+  ChartNoAxesCombined,
+  CheckCircle2,
+  ChevronRight,
+  Database,
+  Home as HomeIcon,
+  Layers,
+  Plus,
+  Shield,
+  Sparkles,
+  TrendingUp,
+  Zap,
+} from "lucide-react";
+import type { TimelineRow } from "@/contract/engine";
 import { cautiousAmountHeading } from "@/lib/assumptions";
 import { formatDateLabel } from "@/lib/dates";
 import { createStarterLedger, parseDollarsToCents } from "@/lib/ledger-edits";
@@ -10,7 +30,8 @@ import { type Insight, type PlanSlice, type PositionCopy } from "@/lib/present";
 import { type Section } from "@/lib/sections";
 import { type PersistenceResult } from "@/lib/sync-state";
 import type { IncomeItem, LedgerState, TransactionItem } from "@/lib/types";
-import { Button, Explain, fieldClass, Notice } from "./ui";
+import { TimelineChart } from "./TimelineChart";
+import { Button, Explain, fieldClass, Notice, StatusChip } from "./ui";
 
 /** Everything Home needs to draw a forecast. Absence of this object means no
  * forecast is shown; it never stands in for a cached or invented one. */
@@ -22,7 +43,10 @@ export interface HomeForecast {
   guidanceIssue: string | null;
   plannedLowCents: number;
   plannedLowDate: string;
+  endingBalanceCents?: number;
+  overdraftPpm?: number;
   slice: PlanSlice;
+  rows?: TimelineRow[];
   insights: Insight[];
   assumptionsChanged: boolean;
   horizonDays: number;
@@ -46,15 +70,34 @@ interface HomeViewProps {
   createOwn: (validated: LedgerState) => Promise<PersistenceResult>;
 }
 
+function insightIcon(insight: Insight) {
+  const lower = `${insight.id} ${insight.title}`.toLowerCase();
+  if (lower.includes("auto") || lower.includes("car") || lower.includes("debt")) {
+    return Car;
+  }
+  if (lower.includes("rent") || lower.includes("bill") || lower.includes("overdue")) {
+    return HomeIcon;
+  }
+  if (insight.tone === "attention") return AlertTriangle;
+  if (insight.tone === "ok") return CheckCircle2;
+  return Bell;
+}
+
 /** The forecast body is presentation only. It is omitted entirely when the
  * engine could not produce a valid forecast. */
 function ForecastBody({
+  asOf,
   forecast,
+  usingDemo,
   onNavigate,
+  onRecordPurchase,
   saving,
 }: {
+  asOf: string;
   forecast: HomeForecast;
+  usingDemo: boolean;
   onNavigate: (section: Section) => void;
+  onRecordPurchase?: () => void;
   saving: boolean;
 }) {
   const {
@@ -65,7 +108,9 @@ function ForecastBody({
     guidanceIssue,
     plannedLowCents,
     plannedLowDate,
+    overdraftPpm = 0,
     slice,
+    rows = [],
     insights,
     assumptionsChanged,
     horizonDays,
@@ -77,162 +122,339 @@ function ForecastBody({
   const previewDays = Math.min(30, horizonDays);
   const hasGap = safeSpendCents !== null && safeSpendCents < 0;
   const hasReserve = reserveCents > 0;
+  const isDefaultRank = quantileNum * 10 === quantileDen;
   const spendLabel = hasGap
-    ? (hasReserve ? "Gap to your safety reserve" : "Modeled cash shortfall")
+    ? hasReserve
+      ? "Gap to your safety reserve"
+      : "Modeled cash shortfall"
     : cautiousAmountHeading(quantileNum, quantileDen);
   const spendDetail = hasGap
     ? hasReserve
       ? `There’s no room for extra spending in this estimate. Going below your ${formatMoney(reserveCents)} reserve does not necessarily mean going below zero.`
       : "The selected modeled low point goes below zero without extra spending. This is an estimate, not a guarantee."
-    : `Estimated room over your ${horizonDays}-day plan after keeping ${formatMoney(reserveCents)} in reserve. This is separate from today’s cash.`;
+    : `Estimated room over your ${horizonDays}-day plan after keeping ${formatMoney(reserveCents)} in reserve (estimate, not a guarantee).`;
+
+  const uniqueInsights = insights.filter(
+    (item, idx, arr) => arr.findIndex((other) => other.id === item.id) === idx,
+  );
+  const priorityInsights = uniqueInsights.slice(0, 2);
+  const overflowInsights = uniqueInsights.slice(2);
 
   return (
     <>
-      <div className="home-position">
-        {safeSpendCents !== null ? (
-          <section className={`home-hero ${hasGap ? "home-hero-risk" : ""}`}>
-            <span className="home-hero-kicker"><ShieldCheck size={17} aria-hidden="true" /> {hasGap ? "Needs attention" : quantileNum * 10 === quantileDen ? "Safe-to-Spend estimate" : "Spending outlook"} <span aria-hidden="true">·</span> {horizonDays} days</span>
-            <h2>{spendLabel}</h2>
-            <p className="home-hero-value">{formatMoney(Math.abs(safeSpendCents))}</p>
-            <p className="home-hero-detail">{spendDetail}</p>
-            <button type="button" className="home-hero-link" disabled={saving} onClick={() => onNavigate("plan")}>
-              Explore a what-if <ArrowRight size={16} aria-hidden="true" />
-            </button>
-          </section>
-        ) : (
-          <section className="home-hero home-hero-unavailable">
-            <span className="home-hero-kicker"><ShieldCheck size={17} aria-hidden="true" /> Spending outlook</span>
-            <h2>Not enough information to suggest spending</h2>
-            <p className="home-hero-detail">{guidanceIssue}</p>
-            <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("bills")}>Review bills</Button>
-          </section>
-        )}
-        <div className="home-position-details">
-          <section>
-            <h2>Money available now</h2>
-            <p className="home-position-value">{formatMoney(startingBalanceCents)}</p>
-            <p>Recorded through today. Check this against your actual cash.</p>
-          </section>
-          <section>
-            <h2>Lowest point if the schedule is exact</h2>
-            <p className="home-position-value">{formatMoney(plannedLowCents)}</p>
-            <p>On {formatDateLabel(plannedLowDate)}, inside the {horizonDays}-day plan.</p>
-          </section>
-          <section>
-            <h2>Next expected payday</h2>
-            {nextPayday ? (
-              <>
-                <p className="home-position-value">{formatDateLabel(nextPayday.date)}</p>
-                <p>{nextPayday.name} · {formatMoney(nextPayday.amount_cents)}</p>
-              </>
-            ) : <p>No paycheck is scheduled inside this plan window.</p>}
-          </section>
-        </div>
-      </div>
       {assumptionsChanged && (
         <Notice tone="warning">These results use assumptions you changed under Advanced. They are still estimates.</Notice>
       )}
-      {quantileNum * 10 !== quantileDen && (
+      {!isDefaultRank && (
         <Notice tone="warning" title="This is not the cautious P10 amount">
           You selected rank {quantileNum}/{quantileDen}. It is not the conservative 1/10 amount: about{" "}
-          {Math.round((quantileNum / quantileDen) * 100)}% of modeled low points are at or below it. Spending it would
-          leave those futures at or below your reserve.
+          {Math.round((quantileNum / quantileDen) * 100)}% of modeled low points are at or below it. Spending it
+          would leave those futures at or below your reserve.
         </Notice>
       )}
-
-      <section className="workspace-panel">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-lg font-semibold"><CalendarDays size={19} aria-hidden="true" /> The next {previewDays} {previewDays === 1 ? "day" : "days"}, if the schedule is exact</h2>
-          <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("future")}>
-            Open forecast <ArrowRight size={16} aria-hidden="true" />
-          </Button>
-        </div>
-        <dl className="home-flow-summary">
-          <div>
-            <dt className="text-sm text-muted">Scheduled income</dt>
-            <dd className="text-xl font-semibold tabular-nums">{formatMoney(slice.scheduledIncomeCents)}</dd>
-          </div>
-          <div>
-            <dt className="text-sm text-muted">Scheduled payments and spending</dt>
-            <dd className="text-xl font-semibold tabular-nums">{formatMoney(slice.scheduledOutflowCents)}</dd>
-          </div>
-          <div>
-            <dt className="text-sm text-muted">Planned balance afterward</dt>
-            <dd className="text-xl font-semibold tabular-nums">{formatMoney(slice.plannedEndingCents)}</dd>
-          </div>
-        </dl>
-        <p className="mt-3 text-sm text-muted">
-          {slice.events.length === 0
-            ? "No payments or income are scheduled in this period."
-            : "This balance follows the dated income, payments, and spending in your ledger."}
-        </p>
-        {slice.events.length > 0 && (
-          <details className="mt-3">
-            <summary className="cursor-pointer rounded-md py-2 font-medium">See what is included</summary>
-            <ul className="divide-y divide-line">
-              {slice.events.map((event, index) => (
-                <li key={index} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2 text-sm">
-                  <span>{formatDateLabel(event.date)} · {event.name}</span>
-                  <span className="tabular-nums">{formatMoney(event.amount_cents)}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold">What to notice</h2>
-        {insights.length === 0 ? (
-          <p className="text-sm text-muted">Nothing unusual is showing from the numbers currently entered.</p>
-        ) : (
-          <ul className="space-y-3">
-            {insights.slice(0, 6).map((insight) => (
-              <li key={insight.id}>
-                <Notice tone={insight.tone === "attention" ? "warning" : insight.tone === "ok" ? "ok" : "info"} title={insight.title}>
-                  {insight.detail}
-                  {insight.action && (
-                    <div className="mt-2">
-                      <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate(insight.action!.section)}>
-                        {insight.action.label}
-                      </Button>
-                    </div>
+      <div className="home-dashboard">
+      {/* Primary Left Column: Hero -> Projected Cash Flow Chart -> 3 Metric Cards */}
+      <div className="home-main-stack">
+        {safeSpendCents !== null ? (
+          <section className={`mg-glass-signature home-hero ${hasGap ? "home-hero-risk" : ""}`}>
+            {!hasGap && (
+              <div className="mg-art-clip" aria-hidden="true">
+                <img src="/assets/hero-wave.svg" alt="" className="mg-hero-wave" />
+              </div>
+            )}
+            <h2 className="home-card-heading">
+              <Layers size={24} className={hasGap ? "text-warning shrink-0" : "text-mg-cyan-bright shrink-0"} aria-hidden="true" />
+              <span>{spendLabel}</span>
+            </h2>
+            {/* Keep the amount <p> directly inside this section so E2E heading.locator("..").locator("p").first() resolves cleanly */}
+            <p className="home-hero-value">{formatMoney(Math.abs(safeSpendCents))}</p>
+            <p className="home-hero-detail">{spendDetail}</p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              {hasGap ? (
+                <StatusChip tone="danger">Below target reserve</StatusChip>
+              ) : overdraftPpm > 0 ? (
+                <StatusChip tone="warning">Some modeled shortfalls</StatusChip>
+              ) : !isDefaultRank ? (
+                <StatusChip tone="warning">Rank {quantileNum}/{quantileDen} model</StatusChip>
+              ) : (
+                <span className="mg-pill">
+                  <Zap size={14} aria-hidden="true" /> Within your plan
+                </span>
+              )}
+              <StatusChip tone={hasGap ? "danger" : !isDefaultRank || overdraftPpm > 0 ? "warning" : "accent"}>
+                {horizonDays} days
+              </StatusChip>
+              <button
+                type="button"
+                className="mg-pill"
+                disabled={saving}
+                onClick={() => onNavigate("plan")}
+              >
+                Explore a what-if <ArrowRight size={14} aria-hidden="true" />
+              </button>
+              {!usingDemo && (
+                <>
+                  <Button type="button" variant="quiet" className="min-h-9 px-3 text-xs" disabled={saving} onClick={() => onNavigate("plan")}>
+                    Check a purchase
+                  </Button>
+                  {onRecordPurchase && (
+                    <Button type="button" className="min-h-9 px-3 text-xs" disabled={saving} onClick={onRecordPurchase}>
+                      <Plus size={14} aria-hidden="true" /> Record a purchase
+                    </Button>
                   )}
-                </Notice>
-              </li>
-            ))}
-          </ul>
+                </>
+              )}
+            </div>
+          </section>
+        ) : (
+          <section className="mg-glass home-hero home-hero-unavailable">
+            <h2 className="home-card-heading">
+              <Layers size={22} className="text-accent shrink-0" aria-hidden="true" />
+              <span>Not enough information to suggest spending</span>
+            </h2>
+            <p className="home-hero-detail mt-2">{guidanceIssue}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("bills")}>
+                Review bills
+              </Button>
+              {!usingDemo && onRecordPurchase && (
+                <Button type="button" disabled={saving} onClick={onRecordPurchase}>
+                  <Plus size={15} aria-hidden="true" /> Record a purchase
+                </Button>
+              )}
+            </div>
+          </section>
         )}
-      </section>
 
-      {safeSpendCents !== null && <section className="space-y-3 rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-6" aria-label="How these numbers were calculated">
-        <h2 className="text-lg font-semibold">What these numbers mean</h2>
-        <p className="max-w-3xl text-sm text-ink">{copy.lead}</p>
-        <p className="text-sm text-muted">{copy.caution}</p>
-        <p className="text-sm text-ink">
-          This {horizonDays}-day estimate keeps {formatMoney(reserveCents)} as your reserve.
-        </p>
-        <p className="text-sm text-ink">
-          Technical name: {copy.technicalName}. It comes from {runs} modeled futures. The middle outcome is a median
-          rank, not an average.
-        </p>
-        <div className="grid gap-2">
-          <Explain term={cautiousAmountHeading(quantileNum, quantileDen).toLowerCase()}>
-            The lowest balance in the rank you selected, minus any reserve you set. With the default rank, about the
-            more difficult tenth of modeled low points. Spending that amount in the model would bring that low point to
-            the reserve. It is not cash sitting in a separate pile.
-          </Explain>
-          <Explain term="exact schedule">
-            What the balance would do if every paycheck and bill you entered happens on its date, for the amount you
-            entered. No surprises are included in that line.
-          </Explain>
-          <Explain term="modeled futures">
-            The same schedule, with income, bills, and occasional surprise expenses moved inside the ranges under Advanced.
-            They show how fragile the plan is. They are not promises.
-          </Explain>
+        <section className="mg-glass p-4 sm:px-6 sm:py-3.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="home-card-heading">
+              <TrendingUp size={19} className="text-mg-cyan-bright shrink-0" aria-hidden="true" />
+              Projected cash flow (next {horizonDays} days)
+            </h2>
+            {nextPayday && (
+              <span className="text-xs text-muted">
+                Next payday: {formatDateLabel(nextPayday.date)} · {formatMoney(nextPayday.amount_cents)}
+              </span>
+            )}
+          </div>
+          <TimelineChart
+            asOf={asOf}
+            startingBalanceCents={startingBalanceCents}
+            events={rows}
+            horizonDays={horizonDays}
+            compact
+          />
+        </section>
+
+        <div className="home-metrics-grid">
+          <section className="mg-glass home-metric-card">
+            <h2 className="home-metric-top text-sm font-semibold text-ink">
+              <Database size={19} aria-hidden="true" />
+              <span>Money available now</span>
+            </h2>
+            <p className="home-metric-value">{formatMoney(startingBalanceCents)}</p>
+            <p className="home-metric-detail">Recorded through today.</p>
+          </section>
+
+          <section className="mg-glass home-metric-card">
+            <h2 className="home-metric-top text-sm font-semibold text-ink">
+              <Shield size={19} aria-hidden="true" />
+              <span>Reserve</span>
+            </h2>
+            <p className="home-metric-value">{formatMoney(reserveCents)}</p>
+            <p className="home-metric-detail">Kept aside in your plan.</p>
+          </section>
+
+          <section className="mg-glass home-metric-card">
+            <h2 className="home-metric-top text-sm font-semibold text-ink">
+              <ChartNoAxesCombined size={19} aria-hidden="true" />
+              <span>Lowest point if the schedule is exact</span>
+            </h2>
+            <p className="home-metric-value">{formatMoney(plannedLowCents)}</p>
+            <p className="home-metric-detail">
+              On {formatDateLabel(plannedLowDate)}, inside the {horizonDays}-day plan.
+            </p>
+          </section>
         </div>
-      </section>}
-      {safeSpendCents === null && <p className="max-w-3xl text-sm text-muted">{copy.lead}</p>}
+      </div>
+
+      {/* Right Column: Attention -> How This Works -> Next 30 Days */}
+      <div className="home-side-stack">
+        <section className="mg-glass p-4 sm:px-5 sm:py-3.5">
+          <h2 className="home-card-heading mb-2.5">
+            <Bell size={18} className="text-mg-cyan-bright shrink-0" aria-hidden="true" />
+            What needs attention
+          </h2>
+          {uniqueInsights.length === 0 ? (
+            <p className="text-sm text-muted">Nothing unusual is showing from the numbers currently entered.</p>
+          ) : (
+            <div className="home-attention-list">
+              {priorityInsights.map((insight, idx) => {
+                const Icon = insightIcon(insight);
+                return (
+                  <div
+                    key={insight.id}
+                    className={`home-attention-item ${idx === 0 ? "is-first" : ""}`}
+                  >
+                    <Icon
+                      size={22}
+                      className={`shrink-0 ${
+                        insight.tone === "attention"
+                          ? "text-warning"
+                          : insight.tone === "ok"
+                            ? "text-positive"
+                            : "text-mg-cyan-bright"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] font-semibold leading-snug text-ink">{insight.title}</p>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-muted">{insight.detail}</p>
+                    </div>
+                    {insight.action ? (
+                      <button
+                        type="button"
+                        className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-control border border-line bg-inset px-2 py-1 text-xs font-semibold text-ink hover:border-accent"
+                        disabled={saving}
+                        onClick={() => onNavigate(insight.action!.section)}
+                      >
+                        <span className="sr-only sm:not-sr-only">{insight.action.label}</span>
+                        <ChevronRight size={15} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+              {overflowInsights.length > 0 && (
+                <details className="rounded-control border border-line bg-inset px-3 py-2 text-xs">
+                  <summary className="cursor-pointer font-medium text-ink">
+                    {overflowInsights.length} more {overflowInsights.length === 1 ? "item" : "items"}
+                  </summary>
+                  <ul className="mt-2 space-y-2">
+                    {overflowInsights.map((insight) => (
+                      <li key={insight.id} className="space-y-1 border-t border-line pt-2">
+                        <p className="font-semibold text-ink">{insight.title}</p>
+                        <p className="text-muted">{insight.detail}</p>
+                        {insight.action && (
+                          <Button
+                            type="button"
+                            variant="quiet"
+                            className="min-h-9 px-2.5 text-xs"
+                            disabled={saving}
+                            onClick={() => onNavigate(insight.action!.section)}
+                          >
+                            {insight.action.label}
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="mg-glass-violet p-4 sm:px-5 sm:py-3" aria-label="How these numbers were calculated">
+          <div className="mg-art-clip" aria-hidden="true">
+            <img src="/assets/hero-wave.svg" alt="" className="mg-how-wave" />
+          </div>
+          <h2 className="home-card-heading">
+            <Sparkles size={18} className="text-mg-violet shrink-0" aria-hidden="true" />
+            What these numbers mean
+          </h2>
+          {safeSpendCents !== null ? (
+            <div className="mt-1 space-y-1 text-[11.5px] leading-snug text-ink">
+              <p>{copy.lead}</p>
+              <p className="text-muted">
+                This {horizonDays}-day estimate keeps {formatMoney(reserveCents)} as your reserve. Technical name:{" "}
+                {copy.technicalName}.
+              </p>
+              <p className="text-muted">{copy.caution}</p>
+              <details className="pt-0.5">
+                <summary className="inline-flex cursor-pointer items-center gap-1 font-semibold text-mg-violet hover:underline">
+                  Learn more <ArrowRight size={13} aria-hidden="true" />
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <p className="text-xs text-muted">
+                    Calculated from {runs} modeled futures. The middle outcome is a median rank, not an average.
+                  </p>
+                  <Explain term={cautiousAmountHeading(quantileNum, quantileDen).toLowerCase()}>
+                    The lowest balance in the rank you selected, minus any reserve you set. With the default rank, about the
+                    more difficult tenth of modeled low points. Spending that amount in the model would bring that low point
+                    to the reserve. It is not cash sitting in a separate pile.
+                  </Explain>
+                  <Explain term="exact schedule">
+                    What the balance would do if every paycheck and bill you entered happens on its date, for the amount you
+                    entered. No surprises are included in that line.
+                  </Explain>
+                  <Explain term="modeled futures">
+                    The same schedule, with income, bills, and occasional surprise expenses moved inside the ranges under
+                    Advanced. They show how fragile the plan is. They are not promises.
+                  </Explain>
+                </div>
+              </details>
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-muted">{copy.lead}</p>
+          )}
+        </section>
+
+        <section className="mg-glass p-4 sm:px-5 sm:py-3">
+          <h2 className="home-card-heading">
+            <CalendarDays size={18} className="text-mg-cyan-bright shrink-0" aria-hidden="true" />
+            The next {previewDays} {previewDays === 1 ? "day" : "days"}, if the schedule is exact
+          </h2>
+          <dl className="home-schedule-grid">
+            <div>
+              <dt>Scheduled income</dt>
+              <dd>{formatMoney(slice.scheduledIncomeCents)}</dd>
+            </div>
+            <div>
+              <dt>Scheduled payments and spending</dt>
+              <dd>{formatMoney(slice.scheduledOutflowCents)}</dd>
+            </div>
+            <div>
+              <dt>Planned balance afterward</dt>
+              <dd>{formatMoney(slice.plannedEndingCents)}</dd>
+            </div>
+          </dl>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              className="mg-pill"
+              disabled={saving}
+              onClick={() => onNavigate("future")}
+            >
+              Open forecast <ArrowRight size={14} aria-hidden="true" />
+            </button>
+            <span className="text-[11px] text-muted">
+              {slice.events.length === 0
+                ? "No payments or income are scheduled in this period."
+                : "Follows dated ledger schedule."}
+            </span>
+          </div>
+          {slice.events.length > 0 && (
+            <details className="mt-2">
+              <summary className="cursor-pointer rounded-md py-1 text-xs font-medium text-muted hover:text-ink">
+                See what is included
+              </summary>
+              <ul className="mt-1 divide-y divide-line">
+                {slice.events.map((event, index) => (
+                  <li key={index} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-1.5 text-xs">
+                    <span>
+                      {formatDateLabel(event.date)} · {event.name}
+                    </span>
+                    <span className="tabular-nums font-medium">{formatMoney(event.amount_cents)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      </div>
+      </div>
     </>
   );
 }
@@ -260,8 +482,6 @@ export function HomeView({
   const [incomeAmount, setIncomeAmount] = useState("");
   const [frequency, setFrequency] = useState<IncomeItem["frequency"]>("Bi-weekly");
   const [paydayInput, setPayday] = useState<string | null>(null);
-  // A queued or failed starter save keeps the payday and opening as-of it sent,
-  // so a retry after midnight writes the dates the person already saw.
   const [pinnedPayday, setPinnedPayday] = useState<string | null>(null);
   const payday = paydayInput ?? pinnedPayday ?? asOf;
   const [pinnedOpeningAsOf, setPinnedOpeningAsOf] = useState<string | null>(null);
@@ -277,8 +497,6 @@ export function HomeView({
   async function submitOwn(event: React.FormEvent) {
     event.preventDefault();
     if (submitting || saving) return;
-    // The starter form may replace only the demo. A saved ledger, including one
-    // restored from Sync, must never be replaced by this form.
     if (!usingDemo) {
       setError("This starter form is only available for the demo. Your saved ledger was not changed.");
       return;
@@ -337,115 +555,153 @@ export function HomeView({
   }
 
   return (
-    <div className="space-y-6">
-      {!usingDemo && (onRecordPurchase || forecast) && (
-        <div className="flex flex-wrap gap-3">
-          {onRecordPurchase && (
-            <Button type="button" disabled={saving} onClick={onRecordPurchase}>
-              Record a purchase
-            </Button>
-          )}
-          {forecast && (
-            <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("plan")}>
-              Check a purchase
-            </Button>
-          )}
-        </div>
-      )}
+    <div className="space-y-2.5">
       {usingDemo && (
-        <section className="home-sample">
-          <div>
-            <h2 className="font-semibold">Demo data — not your finances.</h2>
-            <p className="text-sm text-muted">Explore a sample household or start a plan with your own numbers.</p>
+        <section className="home-sample py-1.5 px-3.5">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <h2 className="text-sm font-semibold text-ink">Demo data — not your finances.</h2>
+            <p className="text-xs text-muted">Explore a sample household or start a plan with your own numbers.</p>
           </div>
-          <Button type="button" ref={startButton} disabled={saving} onClick={() => setOpen(true)}>
-            Enter my own numbers <ArrowRight size={16} aria-hidden="true" />
+          <Button type="button" ref={startButton} className="min-h-9 px-3 text-xs" disabled={saving} onClick={() => setOpen(true)}>
+            Enter my own numbers <ArrowRight size={14} aria-hidden="true" />
           </Button>
         </section>
       )}
       {usingDemo && open && (
         <form onSubmit={submitOwn} className="workspace-panel">
           <fieldset disabled={saving || submitting} className="m-0 min-w-0 space-y-4 border-0 p-0">
-          <h2 className="text-lg font-semibold">Your numbers</h2>
-          <p className="text-sm text-muted">
-            Start with the cash available for bills. A paycheck and bill help build your first forecast; you can add them later.
-          </p>
-          <h3 className="border-t border-line pt-3 text-sm font-semibold">1. Available money</h3>
-          <label className="block text-sm font-medium">
-            Money you have now ($)
-            <input id="home-opening-balance" ref={startingBalance} className={`${fieldClass} mt-1`} inputMode="decimal" value={balance}
-              aria-invalid={balanceInvalid || undefined} aria-describedby={balanceInvalid ? "home-opening-error" : undefined}
-              onChange={(e) => {
-                setBalance(e.target.value);
-                if (balanceInvalid) {
-                  setBalanceInvalid(false);
-                  setError(null);
-                }
-              }} />
-          </label>
-          {balanceInvalid && <p id="home-opening-error" className="text-sm text-danger" role="alert">{error}</p>}
-          {pinnedOpeningAsOf !== null && pinnedOpeningAsOf !== asOf && (
-            <p className="text-sm text-muted">Opening balance date: {formatDateLabel(pinnedOpeningAsOf)}.</p>
-          )}
-          <h3 className="border-t border-line pt-3 text-sm font-semibold">2. Upcoming income <span className="font-normal text-muted">· Optional</span></h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <h2 className="text-lg font-semibold">Your numbers</h2>
+            <p className="text-sm text-muted">
+              Start with the cash available for bills. A paycheck and bill help build your first forecast; you can add them later.
+            </p>
+            <h3 className="border-t border-line pt-3 text-sm font-semibold">1. Available money</h3>
             <label className="block text-sm font-medium">
-              Paycheck name
-              <input className={`${fieldClass} mt-1`} value={incomeName} onChange={(e) => setIncomeName(e.target.value)} placeholder="Job" />
-            </label>
-            <label className="block text-sm font-medium">
-              Take-home amount ($)
-              <input className={`${fieldClass} mt-1`} inputMode="decimal" value={incomeAmount} onChange={(e) => setIncomeAmount(e.target.value)} />
-            </label>
-            <label className="block text-sm font-medium">
-              How often
-              <select className={`${fieldClass} mt-1`} value={frequency} onChange={(e) => setFrequency(e.target.value as IncomeItem["frequency"])}>
-                <option>Weekly</option>
-                <option>Bi-weekly</option>
-                <option>Monthly</option>
-              </select>
-            </label>
-            <label className="block text-sm font-medium">
-              Next payday
+              Money you have now ($)
               <input
+                id="home-opening-balance"
+                ref={startingBalance}
                 className={`${fieldClass} mt-1`}
-                type="date"
-                value={payday}
+                inputMode="decimal"
+                value={balance}
+                aria-invalid={balanceInvalid || undefined}
+                aria-describedby={balanceInvalid ? "home-opening-error" : undefined}
                 onChange={(e) => {
-                  setPayday(e.target.value);
-                  setPinnedPayday(null);
+                  setBalance(e.target.value);
+                  if (balanceInvalid) {
+                    setBalanceInvalid(false);
+                    setError(null);
+                  }
                 }}
               />
             </label>
-          </div>
-          <h3 className="border-t border-line pt-3 text-sm font-semibold">3. Regular bills <span className="font-normal text-muted">· Optional</span></h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block text-sm font-medium">
-              A regular bill
-              <input className={`${fieldClass} mt-1`} value={billName} onChange={(e) => setBillName(e.target.value)} placeholder="Rent" />
-            </label>
-            <label className="block text-sm font-medium">
-              Bill amount ($)
-              <input className={`${fieldClass} mt-1`} inputMode="decimal" value={billAmount} onChange={(e) => setBillAmount(e.target.value)} />
-            </label>
-            <label className="block text-sm font-medium">
-              Due day
-              <input className={`${fieldClass} mt-1`} inputMode="numeric" value={dueDay} onChange={(e) => setDueDay(e.target.value)} />
-            </label>
-          </div>
-          {error && !balanceInvalid && (
-            <p className="text-sm text-danger" role="alert">
-              {error}
+            {balanceInvalid && (
+              <p id="home-opening-error" className="text-sm text-danger" role="alert">
+                {error}
+              </p>
+            )}
+            {pinnedOpeningAsOf !== null && pinnedOpeningAsOf !== asOf && (
+              <p className="text-sm text-muted">Opening balance date: {formatDateLabel(pinnedOpeningAsOf)}.</p>
+            )}
+            <h3 className="border-t border-line pt-3 text-sm font-semibold">
+              2. Upcoming income <span className="font-normal text-muted">· Optional</span>
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium">
+                Paycheck name
+                <input
+                  className={`${fieldClass} mt-1`}
+                  value={incomeName}
+                  onChange={(e) => setIncomeName(e.target.value)}
+                  placeholder="Job"
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                Take-home amount ($)
+                <input
+                  className={`${fieldClass} mt-1`}
+                  inputMode="decimal"
+                  value={incomeAmount}
+                  onChange={(e) => setIncomeAmount(e.target.value)}
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                How often
+                <select
+                  className={`${fieldClass} mt-1`}
+                  value={frequency}
+                  onChange={(e) => setFrequency(e.target.value as IncomeItem["frequency"])}
+                >
+                  <option>Weekly</option>
+                  <option>Bi-weekly</option>
+                  <option>Monthly</option>
+                </select>
+              </label>
+              <label className="block text-sm font-medium">
+                Next payday
+                <input
+                  className={`${fieldClass} mt-1`}
+                  type="date"
+                  value={payday}
+                  onChange={(e) => {
+                    setPayday(e.target.value);
+                    setPinnedPayday(null);
+                  }}
+                />
+              </label>
+            </div>
+            <h3 className="border-t border-line pt-3 text-sm font-semibold">
+              3. Regular bills <span className="font-normal text-muted">· Optional</span>
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium">
+                A regular bill
+                <input
+                  className={`${fieldClass} mt-1`}
+                  value={billName}
+                  onChange={(e) => setBillName(e.target.value)}
+                  placeholder="Rent"
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                Bill amount ($)
+                <input
+                  className={`${fieldClass} mt-1`}
+                  inputMode="decimal"
+                  value={billAmount}
+                  onChange={(e) => setBillAmount(e.target.value)}
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                Due day
+                <input
+                  className={`${fieldClass} mt-1`}
+                  inputMode="numeric"
+                  value={dueDay}
+                  onChange={(e) => setDueDay(e.target.value)}
+                />
+              </label>
+            </div>
+            {error && !balanceInvalid && (
+              <p className="text-sm text-danger" role="alert">
+                {error}
+              </p>
+            )}
+            <p className="border-t border-line pt-3 text-sm text-muted">
+              After setup, use Plan to add debt minimums and include them in your forecast.
             </p>
-          )}
-          <p className="border-t border-line pt-3 text-sm text-muted">After setup, use Plan to add debt minimums and include them in your forecast.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit">Save and show my plan</Button>
-            <Button type="button" variant="quiet" onClick={() => {
-              setOpen(false);
-              startButton.current?.focus();
-            }}>Back to sample overview</Button>
-          </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit">Save and show my plan</Button>
+              <Button
+                type="button"
+                variant="quiet"
+                onClick={() => {
+                  setOpen(false);
+                  startButton.current?.focus();
+                }}
+              >
+                Back to sample overview
+              </Button>
+            </div>
           </fieldset>
         </form>
       )}
@@ -464,7 +720,17 @@ export function HomeView({
         </Notice>
       )}
 
-      {forecast && !(usingDemo && open) && <ForecastBody forecast={forecast} onNavigate={onNavigate} saving={saving} />}
+      {forecast && !(usingDemo && open) && (
+        <ForecastBody
+          asOf={asOf}
+          forecast={forecast}
+          usingDemo={usingDemo}
+          onNavigate={onNavigate}
+          onRecordPurchase={onRecordPurchase}
+          saving={saving}
+        />
+      )}
+
       <section className="workspace-panel" hidden={usingDemo && open}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">Recent activity</h2>
@@ -478,12 +744,20 @@ export function HomeView({
           <ul className="mt-2 divide-y divide-line">
             {recentActivity.map((entry, index) => (
               <li key={entry.id ?? index} className="home-activity-row">
-                {entry.amount_cents < 0 ? <ArrowUpRight size={18} aria-hidden="true" /> : <ArrowDownLeft size={18} aria-hidden="true" />}
+                {entry.amount_cents < 0 ? (
+                  <ArrowUpRight size={18} aria-hidden="true" />
+                ) : (
+                  <ArrowDownLeft size={18} aria-hidden="true" />
+                )}
                 <div className="min-w-0">
                   <p className="break-words text-sm font-semibold">{entry.description || entry.category || entry.type}</p>
-                  <p className="text-xs text-muted">{formatDateLabel(entry.date)} · {entry.type}</p>
+                  <p className="text-xs text-muted">
+                    {formatDateLabel(entry.date)} · {entry.type}
+                  </p>
                 </div>
-                <p className="min-w-0 break-words text-right text-sm font-semibold tabular-nums">{formatMoney(entry.amount_cents)}</p>
+                <p className="min-w-0 break-words text-right text-sm font-semibold tabular-nums">
+                  {formatMoney(entry.amount_cents)}
+                </p>
               </li>
             ))}
           </ul>

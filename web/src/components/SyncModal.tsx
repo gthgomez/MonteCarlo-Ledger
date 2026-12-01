@@ -610,9 +610,13 @@ export function SyncModal({
         event.preventDefault();
         handleClose();
       }}
-      className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto scroll-pt-20 rounded-2xl border border-line bg-surface px-4 pb-4 text-ink shadow-card backdrop:bg-ink/50 sm:px-5"
+      style={{ background: "var(--mg-dialog-bg)" }}
+      className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto scroll-pt-20 rounded-hero border border-line px-4 pb-4 text-ink shadow-card backdrop-blur-md backdrop:bg-black/60 sm:px-5"
     >
-        <div className="sticky top-0 z-10 mb-4 flex items-center justify-between border-b border-line bg-surface py-2">
+        <div
+          style={{ background: "var(--mg-dialog-bg)" }}
+          className="sticky top-0 z-10 mb-4 flex items-center justify-between border-b border-line py-2"
+        >
           <div className="flex items-center gap-2">
             <Cloud className="h-4 w-4 text-accent" />
             <h3 id="sync-title" className="text-base font-semibold">

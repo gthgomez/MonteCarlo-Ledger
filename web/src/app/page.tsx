@@ -933,7 +933,7 @@ export default function Home() {
         <div className="workspace-main space-y-4" aria-hidden="true">
           <span className="workspace-loading-bar h-10 w-36" />
           <span className="workspace-loading-bar h-5 w-48" />
-          <div className="home-position">
+          <div className="home-dashboard">
             <span className="workspace-loading-bar h-56" />
             <span className="workspace-loading-bar h-56" />
           </div>
@@ -978,8 +978,8 @@ export default function Home() {
 
   if (loadError) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas p-6 text-ink">
-        <div className="w-full max-w-xl space-y-4 rounded-2xl border border-warning bg-warning-soft p-6">
+      <div className="flex min-h-screen items-center justify-center p-6 text-ink">
+        <div className="mg-glass-quiet w-full max-w-xl space-y-4 border-warning bg-warning-soft p-6">
           <h1 className="text-lg font-semibold">Saved Ledger Not Loaded</h1>
           <p className="text-sm">{loadError}</p>
           {savingNotice}
@@ -1159,7 +1159,10 @@ export default function Home() {
       guidanceIssue,
       plannedLowCents: outcome.projectedLowCents,
       plannedLowDate: outcome.projectedLowDate,
+      endingBalanceCents: outcome.endingBalanceCents,
+      overdraftPpm: outcome.overdraftPpm,
       slice,
+      rows,
       // The schedule notice already offers both non-destructive add actions.
       insights: !usingDemo && needsSchedule
         ? insights.filter(({ id }) => id !== "no-income" && id !== "no-bills")
@@ -1207,7 +1210,7 @@ export default function Home() {
         {privacy && (
           <Notice title="Privacy mode is on">Financial details are hidden on this screen. Use the eye button to show them again.</Notice>
         )}
-        <div hidden={privacy} className={privacy ? undefined : "space-y-4"}>
+        <div hidden={privacy} className={privacy ? undefined : "space-y-3"}>
         {savingNotice}
         {saveWarning && <Notice tone="warning" title="Not saved">{saveWarning}</Notice>}
         {usingDemo && section !== "home" && (

@@ -188,21 +188,27 @@ function PlanBaseline({ base, showGuidance }: { base: ModelOutcome; showGuidance
   return (
     <section
       aria-labelledby="plan-baseline-heading"
-      className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card"
+      className="mg-glass overflow-hidden"
     >
-      <div className="bg-[color:var(--forest)] px-4 py-4 text-[color:var(--forest-text)] sm:px-6">
+      <div
+        style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}
+        className="mg-glass-signature border-x-0 border-t-0 px-4 py-4 sm:px-6"
+      >
+        <div className="mg-art-clip" aria-hidden="true">
+          <img src="/assets/hero-wave.svg" alt="" className="mg-hero-wave" />
+        </div>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[color:var(--signature)]">Your plan right now</p>
-            <h2 id="plan-baseline-heading" className="mt-1 text-xl font-semibold tracking-tight text-[color:var(--forest-text)]">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent">Your plan right now</p>
+            <h2 id="plan-baseline-heading" className="mt-1 text-xl font-semibold tracking-tight text-ink">
               Where the exact schedule lands
             </h2>
           </div>
-          <span className="rounded-full border border-[color:var(--forest-muted)] px-2.5 py-0.5 text-xs font-medium text-[color:var(--forest-muted)]">
+          <span className="mg-pill">
             {base.horizonDays}-day window
           </span>
         </div>
-        <p className="mt-1 max-w-3xl text-sm text-[color:var(--forest-muted)]">
+        <p className="mt-1 max-w-3xl text-sm text-muted">
           Every comparison below starts from these figures. They come from the same engine and assumptions as the rest of
           the app.
         </p>
