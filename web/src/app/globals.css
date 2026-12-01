@@ -839,25 +839,33 @@ dialog::backdrop {
 
 .home-metrics-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
   gap: 0.75rem;
 }
 
 .home-metric-card {
-  padding: 1rem 1.125rem;
+  padding: clamp(12px, 3vw, 18px);
 }
 
-.home-metric-card:last-child {
-  grid-column: 1 / -1;
+@media (max-width: 45.999rem) {
+  .home-metrics-grid:has(> :nth-child(3)) > .home-metric-card:last-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .home-metric-top {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 0.5rem;
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--muted);
+}
+
+.home-metric-top span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .home-metric-top svg {
@@ -911,7 +919,7 @@ dialog::backdrop {
 
 .home-schedule-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.75rem), 1fr));
   gap: 0.625rem;
   padding: 0.75rem 0.25rem 1rem;
   border-top: 1px solid var(--line);
