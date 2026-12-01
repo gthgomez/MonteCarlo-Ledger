@@ -382,6 +382,8 @@ export function Header({
           type="button"
           className="workspace-quick-add"
           aria-label={onQuickAdd ? "Add a purchase" : "Menu and commands"}
+          aria-expanded={!onQuickAdd ? menuOpen : undefined}
+          aria-haspopup={!onQuickAdd ? "dialog" : undefined}
           onClick={(e) => (onQuickAdd ? onQuickAdd() : openMobileMenu(e.currentTarget))}
         >
           {onQuickAdd ? <Plus size={22} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
@@ -425,7 +427,7 @@ export function Header({
               <p className="mb-2 px-1 text-xs font-semibold uppercase tracking-[0.14em] text-muted">Planning &amp; tools</p>
               <div className="grid grid-cols-1 gap-1.5">
                 {(["budget", "plan", "advanced"] as const).map((item) =>
-                  sectionButton(item, () => closeMobileMenu(false)),
+                  sectionButton(item, () => closeMobileMenu(true)),
                 )}
               </div>
             </div>

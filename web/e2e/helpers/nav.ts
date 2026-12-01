@@ -3,12 +3,13 @@ import { expect, type Locator, type Page } from "@playwright/test";
 const MENU_SECTIONS = new Set(["Budget", "Plan", "Advanced"]);
 
 export async function isCompactViewport(page: Page): Promise<boolean> {
+  await expect(page.locator("header.workspace-toolbar")).toBeVisible();
   return page.getByRole("button", { name: "Workspace menu" }).isVisible();
 }
 
 export async function openWorkspaceMenuIfCompact(page: Page): Promise<boolean> {
+  if (!(await isCompactViewport(page))) return false;
   const menuButton = page.getByRole("button", { name: "Workspace menu" });
-  if (!(await menuButton.isVisible())) return false;
   const dialog = page.getByRole("dialog", { name: "Workspace menu" });
   if (!(await dialog.isVisible())) {
     await menuButton.click();

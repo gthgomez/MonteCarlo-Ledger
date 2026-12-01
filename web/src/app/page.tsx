@@ -1159,7 +1159,6 @@ export default function Home() {
       guidanceIssue,
       plannedLowCents: outcome.projectedLowCents,
       plannedLowDate: outcome.projectedLowDate,
-      endingBalanceCents: outcome.endingBalanceCents,
       overdraftPpm: outcome.overdraftPpm,
       slice,
       rows,

@@ -432,10 +432,6 @@ dialog::backdrop {
   letter-spacing: -0.03em;
 }
 
-.vault-short-label {
-  display: none;
-}
-
 .workspace-breadcrumb {
   display: none;
   font-size: 0.875rem;
@@ -791,7 +787,7 @@ dialog::backdrop {
 
 .home-hero {
   min-width: 0;
-  padding: 1.375rem 1.375rem 1.25rem;
+  padding: clamp(14px, 4vw, 22px);
 }
 
 .home-hero-risk {
@@ -826,7 +822,7 @@ dialog::backdrop {
 
 .home-hero-value {
   margin: 0.5rem 0 0.25rem;
-  font-size: clamp(2.35rem, 4.1vw, 3.85rem);
+  font-size: min(clamp(2.1rem, 4.1vw, 3.25rem), 11vw);
   font-weight: 740;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.035em;
@@ -1277,6 +1273,7 @@ dialog::backdrop {
   .mg-glass-quiet,
   .workspace-rail,
   .workspace-mobile-nav,
+  .workspace-sheet-backdrop,
   .workspace-command {
     backdrop-filter: none !important;
     background: var(--surface) !important;

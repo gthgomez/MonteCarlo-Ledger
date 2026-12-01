@@ -43,7 +43,6 @@ export interface HomeForecast {
   guidanceIssue: string | null;
   plannedLowCents: number;
   plannedLowDate: string;
-  endingBalanceCents?: number;
   overdraftPpm?: number;
   slice: PlanSlice;
   rows?: TimelineRow[];
