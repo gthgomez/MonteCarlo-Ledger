@@ -12,7 +12,7 @@ import { TimelineChart } from "./TimelineChart";
 
 function RangeStat({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <section className="min-w-0 rounded-xl border border-line bg-surface p-3">
+    <section className="mg-glass min-w-0 p-3.5">
       <h4 className="text-xs font-semibold uppercase tracking-[0.08em] text-muted">{label}</h4>
       <p className="mt-1 text-xl font-semibold tabular-nums tracking-tight text-ink">{value}</p>
       <p className="mt-1 text-xs text-muted">{detail}</p>
@@ -44,21 +44,24 @@ export function FutureView({
         <Notice tone="warning">These results use settings you changed under Advanced.</Notice>
       )}
 
-      <section
-        aria-labelledby="future-exact-heading"
-        className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card"
-      >
-        <div className="bg-[color:var(--forest)] px-4 py-4 text-[color:var(--forest-text)] sm:px-6">
+      <section aria-labelledby="future-exact-heading" className="mg-glass overflow-hidden">
+        <div
+          style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}
+          className="mg-glass-signature border-x-0 border-t-0 px-4 py-4 sm:px-6"
+        >
+          <div className="mg-art-clip" aria-hidden="true">
+            <img src="/assets/hero-wave.svg" alt="" className="mg-hero-wave" />
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[color:var(--signature)]">Exact schedule</p>
-            <span className="rounded-full border border-[color:var(--forest-muted)] px-2.5 py-0.5 text-xs font-medium text-[color:var(--forest-muted)]">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent">Exact schedule</p>
+            <span className="mg-pill">
               {outcome.horizonDays}-day plan
             </span>
           </div>
-          <h2 id="future-exact-heading" className="mt-1 text-xl font-semibold tracking-tight text-[color:var(--forest-text)] sm:text-2xl">
+          <h2 id="future-exact-heading" className="mt-1.5 text-xl font-semibold tracking-tight text-ink sm:text-2xl">
             If every entered date happens
           </h2>
-          <p className="mt-1 text-sm text-[color:var(--forest-muted)]">
+          <p className="mt-1 text-sm text-muted">
             From {formatDateLabel(asOf)} through {formatDateLabel(windowEnd)}. This uses only the income and payments you
             entered, on the dates you entered them.
           </p>
@@ -161,8 +164,11 @@ export function FutureView({
       {showGuidance ? (
         <section
           aria-labelledby="future-modeled-heading"
-          className="rounded-2xl border border-line bg-inset p-4 sm:p-6"
+          className="mg-glass-violet p-4 sm:p-6"
         >
+          <div className="mg-art-clip" aria-hidden="true">
+            <img src="/assets/hero-wave.svg" alt="" className="mg-how-wave" />
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">Modeled range</p>
             <span className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-xs font-medium text-muted">

@@ -103,17 +103,35 @@ export function BudgetView({
           </div>
         ) : (
           <ul className="mt-4 divide-y divide-line">
-            {current.byCategory.map((row) => (
-              <li key={row.category} className="flex items-baseline justify-between gap-3 py-2 text-sm">
-                <span className="min-w-0 break-words">{row.category}</span>
-                <span className="min-w-0 break-words text-right tabular-nums font-semibold">
-                  {formatMoney(row.cents)}
-                  {Object.hasOwn(targets.categories, row.category) && (
-                    <span className="block text-xs font-normal text-muted">of {formatMoney(targets.categories[row.category])} target</span>
+            {current.byCategory.map((row) => {
+              const hasTarget = Object.hasOwn(targets.categories, row.category);
+              const targetCents = hasTarget ? targets.categories[row.category] : 0;
+              const ratio = targetCents > 0 ? Math.min(100, Math.round((row.cents / targetCents) * 100)) : 0;
+              const over = hasTarget && row.cents > targetCents;
+              return (
+                <li key={row.category} className="space-y-1.5 py-2.5 text-sm">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 break-words font-medium text-ink">{row.category}</span>
+                    <span className="min-w-0 break-words text-right tabular-nums font-semibold">
+                      {formatMoney(row.cents)}
+                      {hasTarget && (
+                        <span className={`block text-xs font-normal ${over ? "text-danger" : "text-muted"}`}>
+                          of {formatMoney(targetCents)} target
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  {hasTarget && targetCents > 0 && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-inset" aria-hidden="true">
+                      <div
+                        className={`h-full rounded-full ${over ? "bg-danger" : "bg-accent"}`}
+                        style={{ width: `${ratio}%` }}
+                      />
+                    </div>
                   )}
-                </span>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Panel>

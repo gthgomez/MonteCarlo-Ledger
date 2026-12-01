@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openCloudVault } from "./helpers/nav";
 
 const ledgerKey = "montecarlo_ledger_state_v2";
 const asOf = "2027-01-10";
@@ -117,7 +118,7 @@ test("nonmonthly bills keep their cash dates and survive JSON export and restore
     const restored = await restoredContext.newPage();
     await restored.clock.setFixedTime(new Date(`${asOf}T12:00:00Z`));
     await restored.goto(new URL("/", page.url()).href);
-    await restored.getByRole("button", { name: /Cloud Vault/ }).click();
+    await openCloudVault(restored, /Cloud Vault/);
     await restored.getByRole("button", { name: "Local JSON Backup", exact: true }).click();
     restored.on("dialog", (dialog) => dialog.accept());
     await restored.locator('input[type="file"]').setInputFiles(snapshotPath);

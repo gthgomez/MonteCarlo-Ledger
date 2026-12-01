@@ -8,6 +8,7 @@ import {
   qualificationPythonEnv,
   runQualificationPython,
 } from "./helpers/qualification-python";
+import { openCloudVault, openSection } from "./helpers/nav";
 
 /**
  * W2 recovery qualification: Web → vault HTTP routes → real Python sync/SQLite
@@ -183,7 +184,7 @@ function exactLow(page: Page) {
 }
 
 function openSync(page: Page) {
-  return page.getByRole("button", { name: /^Cloud Vault/ }).click();
+  return openCloudVault(page, /^Cloud Vault/);
 }
 
 function closeSync(page: Page) {
@@ -463,7 +464,7 @@ test.describe("W2 Web → Python → fresh Web recovery", () => {
         // Preferences really exist on the original browser and must not migrate.
         await page.getByRole("button", { name: "Use dark theme" }).click();
         expect(await readStorage(page, THEME_STORAGE_KEY)).toBe("dark");
-        await page.getByRole("button", { name: "Advanced", exact: true }).click();
+        await openSection(page, "Advanced");
         const reserve = page.getByLabel("Reserve to subtract from the chosen low point ($)");
         await reserve.fill("525");
         await page.getByRole("button", { name: "Update results" }).click();
@@ -475,7 +476,7 @@ test.describe("W2 Web → Python → fresh Web recovery", () => {
           schemaVersion: 1,
           values: { reserveCents: 52_500 },
         });
-        await page.getByRole("button", { name: "Budget", exact: true }).click();
+        await openSection(page, "Budget");
         await page.getByLabel("Monthly spending target ($)").fill("200");
         await page.getByRole("button", { name: "Save target" }).click();
         expect(await readStorage(page, BUDGET_STORAGE_KEY)).not.toBeNull();

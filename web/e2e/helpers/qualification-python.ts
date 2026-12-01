@@ -85,7 +85,7 @@ export function runQualificationPython(
     cwd: options.cwd,
     env: options.env,
     encoding: "utf8",
-    timeout: options.timeoutMs ?? 15_000,
+    timeout: options.timeoutMs ?? 30_000,
   });
 
   if (result.error) {

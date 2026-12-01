@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 864" preserveAspectRatio="xMidYMid slice">
+<defs>
+ <radialGradient id="mg-light-blue"><stop stop-color="#93c5fd" stop-opacity=".42"/><stop offset="1" stop-color="#eaf3fd" stop-opacity="0"/></radialGradient>
+ <radialGradient id="mg-light-violet"><stop stop-color="#c4b5fd" stop-opacity=".34"/><stop offset="1" stop-color="#c4b5fd" stop-opacity="0"/></radialGradient>
+ <radialGradient id="mg-light-aqua"><stop stop-color="#67e8f9" stop-opacity=".30"/><stop offset="1" stop-color="#67e8f9" stop-opacity="0"/></radialGradient>
+ <linearGradient id="mg-light-wave" x1="0" y1="0" x2="1" y2=".8"><stop stop-color="#bfdbfe" stop-opacity=".55"/><stop offset=".5" stop-color="#dbeafe" stop-opacity=".40"/><stop offset="1" stop-color="#a5f3fc" stop-opacity=".35"/></linearGradient>
+ <linearGradient id="mg-light-edge"><stop stop-color="#0ea5e9" stop-opacity=".35"/><stop offset=".35" stop-color="#8b5cf6" stop-opacity=".32"/><stop offset=".7" stop-color="#06b6d4" stop-opacity=".36"/><stop offset="1" stop-color="#06b6d4" stop-opacity=".08"/></linearGradient>
+</defs>
+<rect width="1536" height="864" fill="#eaf3fd"/>
+<ellipse cx="520" cy="110" rx="520" ry="430" fill="url(#mg-light-blue)"/>
+<ellipse cx="1275" cy="90" rx="280" ry="150" fill="url(#mg-light-violet)"/>
+<ellipse cx="960" cy="760" rx="960" ry="480" fill="url(#mg-light-aqua)" opacity=".65"/>
+<path d="M997 183 Q1268 -18 1536 164" fill="none" stroke="#8b5cf6" stroke-width="1.8" opacity=".32"/>
+<path d="M-70 694 C130 690 212 837 459 868 C706 798 814 835 1002 887 C1188 828 1280 778 1600 746 V940 H-70Z" fill="url(#mg-light-wave)"/>
+<path d="M-70 694 C130 690 212 837 459 868 C706 798 814 835 1002 887 C1188 828 1280 778 1600 746" fill="none" stroke="url(#mg-light-edge)" stroke-width="1.8"/>
+</svg>

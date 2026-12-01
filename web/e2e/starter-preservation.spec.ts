@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { LEDGER_STORAGE_KEY } from "../src/lib/persistence";
 import type { LedgerState } from "../src/lib/types";
+import { openCloudVault, openSection } from "./helpers/nav";
 
 /**
  * P1: Home must not offer the demo starter form to an existing or restored
@@ -27,10 +28,6 @@ async function expectMoneyNow(page: Page, value: string): Promise<void> {
 
 async function readLedger(page: Page): Promise<LedgerState> {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null"), LEDGER_STORAGE_KEY);
-}
-
-async function openSection(page: Page, name: string): Promise<void> {
-  await page.getByRole("button", { name, exact: true }).click();
 }
 
 async function expectNoStarterReplacement(page: Page): Promise<void> {
@@ -190,7 +187,7 @@ test("a normal JSON import with transactions and debt but no schedule opens the 
 
   // Use the ordinary Sync import surface with a separate, valid synthetic
   // ledger. No storage injection and no real vault is involved.
-  await page.getByRole("button", { name: /Cloud Vault/ }).click();
+  await openCloudVault(page, /Cloud Vault/);
   await page.getByRole("button", { name: "Local JSON Backup" }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "synthetic-imported-ledger.json",

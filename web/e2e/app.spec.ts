@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { DEFAULT_ASSUMPTIONS } from "../src/lib/assumptions";
 import { LedgerState } from "../src/lib/types";
 import { SAMPLE_LEDGER_STATE } from "../src/lib/types";
+import { cloudVaultTrigger, isCompactViewport, openSection } from "./helpers/nav";
 
 // A stored ledger with a zero-amount bill. Validation now rejects it at load time,
 // before any financial number is computed, and never substitutes the demo ledger.
@@ -65,7 +66,7 @@ test.describe("dashboard loads with synthetic sample data", () => {
 
   test("plan shows a purchase comparison from the engine", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await expect(page.getByText("How this changes the plan")).toBeVisible();
     await expect(page.getByText("Chance of running short").first()).toBeVisible();
   });
@@ -103,7 +104,7 @@ test.describe("fail-closed surfaces", () => {
 test.describe("decision journeys", () => {
   test("purchase scenario is labelled as a model estimate, never a guarantee", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await expect(page.getByText(/^Purchase Amount:/)).toBeVisible();
     await page.locator('input[type="range"]').first().press("End");
     await expect(page.getByText(/^Purchase Amount: \$2,500/)).toBeVisible();
@@ -114,7 +115,7 @@ test.describe("decision journeys", () => {
 
   test("late paycheck tab computes payroll-variance impact", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await page.getByRole("tab", { name: /What if payday is late/ }).click();
     await expect(page.getByText("If that paycheck arrives late")).toBeVisible();
     await expect(page.getByText("Chance of running short").first()).toBeVisible();
@@ -123,7 +124,7 @@ test.describe("decision journeys", () => {
 
   test("debt tab computes payoff and states the cash-flow caveat", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
     await expect(page.getByText("Payoff Strategy")).toBeVisible();
     await expect(page.getByText("Months to Payoff")).toBeVisible();
@@ -150,13 +151,13 @@ test.describe("cash and uncertainty disclosures", () => {
     await expect(cash.getByText("$1,000.00", { exact: true })).toBeVisible();
     await expect(page.getByText("Not enough information to suggest spending")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Cautious amount to spend" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await expect(page.getByRole("rowheader", { name: "Ending balance if the schedule is exact" })).toBeVisible();
     await expect(page.getByRole("rowheader", { name: "Chance of running short" })).toHaveCount(0);
     await page.getByRole("button", { name: "Future", exact: true }).click();
     await expect(page.getByText("Spending and risk estimates aren’t shown yet")).toBeVisible();
     await expect(page.getByText("Possible futures")).toHaveCount(0);
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(page, "Advanced");
     await expect(page.getByLabel("Seed")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Technical result" })).toHaveCount(0);
   });
@@ -188,7 +189,7 @@ test.describe("cash and uncertainty disclosures", () => {
     await page.goto("/");
     await expect(page.getByText("Known bills in the next 10 days total $800.00.", { exact: false })).toBeVisible();
     const saved = await page.evaluate(() => localStorage.getItem("montecarlo_ledger_state_v2"));
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
     const amount = page.getByLabel("One-time extra payment ($)");
     await amount.fill("150.005");
@@ -244,7 +245,7 @@ test.describe("local-first privacy", () => {
 
     await page.goto("/");
     await expect(page.getByText("Safe to Spend (P10)")).toBeVisible();
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await page.getByRole("tab", { name: /What if payday is late/ }).click();
     await expect(page.getByText("If that paycheck arrives late")).toBeVisible();
     await page.getByRole("tab", { name: /How do I pay off debt/ }).click();
@@ -260,7 +261,8 @@ test.describe("local-first privacy", () => {
     });
 
     await page.goto("/");
-    const opener = page.getByRole("button", { name: /Cloud Vault/ });
+    const compact = await isCompactViewport(page);
+    const opener = await cloudVaultTrigger(page, /Cloud Vault/);
     await opener.focus();
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Cloud Vault & CLI Synchronization" });
@@ -274,7 +276,7 @@ test.describe("local-first privacy", () => {
     await expect(page.getByLabel("Vault Secret Passphrase")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
-    await expect(opener).toBeFocused();
+    await expect(compact ? page.getByRole("button", { name: "Workspace menu" }) : opener).toBeFocused();
     // Opening the optional sync surface must not by itself send the ledger anywhere.
     expect(vaultCalls).toEqual([]);
     await expect(page.getByText("Safe to Spend (P10)")).toBeVisible();
@@ -311,7 +313,7 @@ test.describe("local-first privacy", () => {
 test.describe("beginner financial journey", () => {
   test("applied financial assumptions persist after reload", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(page, "Advanced");
     await page.getByLabel("Plan window (days, 1–730)").fill("120");
     await page.getByLabel("Modeled futures (1–2000)").fill("750");
     await page.getByLabel("Seed").fill("123");
@@ -330,7 +332,7 @@ test.describe("beginner financial journey", () => {
     await expect(reserve).toHaveValue("500.00");
 
     await page.reload();
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(page, "Advanced");
     await expect(page.getByLabel("Plan window (days, 1–730)")).toHaveValue("120");
     await expect(page.getByLabel("Modeled futures (1–2000)")).toHaveValue("750");
     await expect(page.getByLabel("Seed")).toHaveValue("123");
@@ -367,7 +369,7 @@ test.describe("beginner financial journey", () => {
 
   test("financial assumptions update across open tabs", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(page, "Advanced");
 
     const otherTab = await page.context().newPage();
     await otherTab.goto("/");
@@ -414,8 +416,8 @@ test.describe("beginner financial journey", () => {
       const reserve = "Reserve to subtract from the chosen low point ($)";
       await page.goto("/");
       await otherTab.goto("/");
-      await page.getByRole("button", { name: "Advanced", exact: true }).click();
-      await otherTab.getByRole("button", { name: "Advanced", exact: true }).click();
+      await openSection(page, "Advanced");
+      await openSection(otherTab, "Advanced");
       await otherTab.evaluate(({ key, legacy }) => localStorage.setItem(key, JSON.stringify(legacy)), { key, legacy });
       await expect(page.getByLabel(reserve)).toHaveValue("100.00");
       // The seed above was injected from this tab, which does not receive its
@@ -457,7 +459,7 @@ test.describe("beginner financial journey", () => {
       };
     });
     await page.goto("/");
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(page, "Advanced");
     await page.getByLabel("Reserve to subtract from the chosen low point ($)").fill("500");
     await page.getByRole("button", { name: "Update results" }).click();
 
@@ -490,7 +492,7 @@ test.describe("beginner financial journey", () => {
     });
     await page.goto("/");
     await expect(page.getByText("Older financial settings were loaded. Save under Advanced to update their format.", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(page, "Advanced");
     await expect(page.getByLabel("Reserve to subtract from the chosen low point ($)")).toHaveValue("125.00");
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("montecarlo_financial_assumptions") ?? "{}").schemaVersion)).toBeUndefined();
     await page.getByRole("button", { name: "Update results" }).click();
@@ -525,7 +527,7 @@ test.describe("beginner financial journey", () => {
 
     const otherTab = await page.context().newPage();
     await otherTab.goto("/");
-    await otherTab.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(otherTab, "Advanced");
     await otherTab.getByLabel("Reserve to subtract from the chosen low point ($)").fill("900");
     await otherTab.getByRole("button", { name: "Update results" }).click();
     await expect(otherTab.getByLabel("Reserve to subtract from the chosen low point ($)")).toHaveValue("900.00");
@@ -597,7 +599,7 @@ test.describe("beginner financial journey", () => {
     await expect(page.getByText("Groceries").first()).toBeVisible();
     await expect(page.getByText("The ledger total of $1,720.00 matches 2 recorded transactions.")).toBeVisible();
 
-    await page.getByRole("button", { name: "Budget", exact: true }).click();
+    await openSection(page, "Budget");
     await expect(page.getByText("Groceries").first()).toBeVisible();
     await expect(page.getByText("$80.00").first()).toBeVisible();
     await page.getByLabel("Monthly spending target ($)").fill("200");
@@ -609,7 +611,7 @@ test.describe("beginner financial journey", () => {
     await expect(page.getByRole("button", { name: "Remove Rent" })).toBeVisible();
     await expect(page.getByText(/you marked this as leaving on its own/i)).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await expect(page.getByText("How this changes the plan")).toBeVisible();
     await page.getByRole("tab", { name: /What if payday is late/ }).click();
     await expect(page.getByText("If that paycheck arrives late")).toBeVisible();
@@ -619,7 +621,7 @@ test.describe("beginner financial journey", () => {
     await expect(page.getByText("More difficult low point")).toBeVisible();
     await expect(page.getByText("Calculation Failed")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Advanced", exact: true }).click();
+    await openSection(page, "Advanced");
     await page.getByLabel("Seed").fill("7");
     await page.getByRole("button", { name: "Update results" }).click();
     await expect(page.getByText("7 / 500 / 90 days")).toBeVisible();
@@ -640,7 +642,7 @@ test.describe("beginner financial journey", () => {
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       for (const name of sections) {
-        await page.getByRole("button", { name, exact: true }).click();
+        await openSection(page, name);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth - document.documentElement.clientWidth
         );

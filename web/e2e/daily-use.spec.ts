@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSection } from "./helpers/nav";
 
 const ledgerKey = "montecarlo_ledger_state_v2";
 const firstDay = new Date("2026-03-01T12:00:00Z");
@@ -26,7 +27,7 @@ test("check a purchase, record it once, and continue the household on the next d
   await page.getByLabel("Due day").fill("15");
   await page.getByRole("button", { name: "Save and show my plan" }).click();
 
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await openSection(page, "Advanced");
   await page.getByLabel("Plan window (days, 1–730)").fill("20");
   await page.getByLabel("Income can fall to (%)").fill("0");
   await page.getByLabel("Income can rise to (%)").fill("0");

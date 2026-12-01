@@ -8,6 +8,13 @@ import {
   queuedWrites,
   releaseLedgerLock,
 } from "./helpers/ledger-lock";
+import {
+  closeWorkspaceMenuIfOpen,
+  cloudVaultTrigger,
+  expectSectionActive,
+  openSection,
+  sectionTrigger,
+} from "./helpers/nav";
 
 /**
  * Ordinary-edit draft safety.
@@ -92,8 +99,10 @@ test.describe("ordinary ledger edit draft safety", () => {
       await expect(amount).toHaveValue("42.50");
       await expect(note).toHaveValue("Pending note");
       await expect(page.getByRole("button", { name: "Record this" })).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Plan", exact: true })).toBeDisabled();
-      await expect(page.getByRole("button", { name: /Cloud Vault/ })).toBeDisabled();
+      await expect(await sectionTrigger(page, "Plan")).toBeDisabled();
+      await closeWorkspaceMenuIfOpen(page);
+      await expect(await cloudVaultTrigger(page, /Cloud Vault/)).toBeDisabled();
+      await closeWorkspaceMenuIfOpen(page);
       await page.getByRole("button", { name: "Search and commands", exact: true }).click();
       const commands = page.getByRole("dialog", { name: "Search and commands" });
       await expect(commands.getByRole("button", { name: /^Use sample/ })).toBeDisabled();
@@ -194,7 +203,7 @@ test.describe("ordinary ledger edit draft safety", () => {
     // Section navigation cannot silently unmount the failed draft. Rejecting the
     // confirmation keeps this tab in Money with the exact submitted values and
     // the same saved-warning notice.
-    const plan = page.getByRole("button", { name: "Plan", exact: true });
+    const plan = await sectionTrigger(page, "Plan");
     const [declined] = await Promise.all([
       page.waitForEvent("dialog").then(async (dialog) => {
         const result = { type: dialog.type(), message: dialog.message() };
@@ -222,16 +231,17 @@ test.describe("ordinary ledger edit draft safety", () => {
 
     // Only accepting the discard lets this route change and clear the draft;
     // it never changes the ledger that the other tab saved.
+    const planAgain = await sectionTrigger(page, "Plan");
     const [accepted] = await Promise.all([
       page.waitForEvent("dialog").then(async (dialog) => {
         const type = dialog.type();
         await dialog.accept();
         return type;
       }),
-      plan.click(),
+      planAgain.click(),
     ]);
     expect(accepted).toBe("confirm");
-    await expect(plan).toHaveAttribute("aria-current", "page");
+    await expectSectionActive(page, "Plan");
     await openMoney(page);
     await expect(amount).toHaveValue("");
     await expect(note).toHaveValue("");
@@ -314,7 +324,7 @@ test.describe("ordinary ledger edit draft safety", () => {
 
   test("a pending debt save disables Plan's decision tabs", async ({ page }) => {
     await seedSyntheticLedger(page);
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await page.getByRole("tab", { name: "How do I pay off debt?" }).click();
     await page.getByLabel("Debt name").fill("Pending card");
     await page.getByLabel("Amount still owed ($)").fill("500");
@@ -370,7 +380,7 @@ test.describe("ordinary ledger edit draft safety", () => {
       ])
     );
     const originalRaw = await storedRaw(page);
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await page.getByRole("tab", { name: "How do I pay off debt?" }).click();
     await expect(page.getByRole("button", { name: "Update balance for Card A" })).toBeVisible();
 
@@ -408,7 +418,7 @@ test.describe("ordinary ledger edit draft safety", () => {
     ]);
     expect(declined.type).toBe("confirm");
     expect(declined.message).toMatch(/not saved.*discard/i);
-    await expect(page.getByRole("button", { name: "Plan", exact: true })).toHaveAttribute("aria-current", "page");
+    await expectSectionActive(page, "Plan");
 
     // Reopening/switching is not a discard. Keep two independent failed
     // drafts, so the test can distinguish clearing one marker from clearing all.
@@ -510,7 +520,7 @@ test.describe("ordinary ledger edit draft safety", () => {
     const originalRaw = await storedRaw(page);
     expect(originalRaw).not.toBeNull();
 
-    await page.getByRole("button", { name: "Plan", exact: true }).click();
+    await openSection(page, "Plan");
     await page.getByRole("tab", { name: "How do I pay off debt?" }).click();
     // The seeded ledger initially evaluates: the real payoff comparison exists.
     await expect(page.getByText("Payoff Strategy")).toBeVisible();
@@ -619,7 +629,7 @@ test.describe("ordinary ledger edit draft safety", () => {
     ]);
     expect(declined.type).toBe("confirm");
     expect(declined.message).toMatch(/not saved.*discard/i);
-    await expect(page.getByRole("button", { name: "Plan", exact: true })).toHaveAttribute("aria-current", "page");
+    await expectSectionActive(page, "Plan");
     await expect(page.getByRole("heading", { name: "Calculation Failed", exact: true })).toBeVisible();
     await expect(balanceA).toHaveValue("4321.09");
 

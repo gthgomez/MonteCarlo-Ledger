@@ -5,6 +5,7 @@ import { ASSUMPTIONS_STORAGE_KEY } from "../src/lib/assumptions-persistence";
 import { LEDGER_STORAGE_KEY } from "../src/lib/persistence";
 import type { LedgerState } from "../src/lib/types";
 import { failNextLedgerWrite } from "./helpers/ledger-lock";
+import { expectSectionActive, openSection } from "./helpers/nav";
 
 /**
  * Settings and reconciliation draft safety.
@@ -92,7 +93,7 @@ async function openMoney(page: Page): Promise<void> {
 }
 
 async function openAdvanced(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await openSection(page, "Advanced");
   await expect(page.getByLabel(RESERVE_LABEL)).toBeVisible();
 }
 
@@ -275,7 +276,7 @@ test.describe("settings draft safety", () => {
       page.getByRole("button", { name: "Home", exact: true }).click(),
     ]);
     expect(leaveMessage).toMatch(/not saved.*discard/i);
-    await expect(page.getByRole("button", { name: "Advanced", exact: true })).toHaveAttribute("aria-current", "page");
+    await expectSectionActive(page, "Advanced");
     await expect(reserve).toHaveValue("500");
 
     // An intentional retry is the only operation that clears this draft marker
@@ -374,7 +375,7 @@ test.describe("settings draft safety", () => {
       page.getByRole("link", { name: "Retry", exact: true }).click(),
     ]);
     expect(reloadMessage).toMatch(/discards.*draft/i);
-    await expect(page.getByRole("button", { name: "Advanced", exact: true })).toHaveAttribute("aria-current", "page");
+    await expectSectionActive(page, "Advanced");
     await expect(reserve).toHaveValue("500");
     await expect(saveAlert).toBeVisible();
 
@@ -652,7 +653,7 @@ test.describe("reconciliation preview availability", () => {
 
 test("a held financial-settings lock keeps the editor pending and prevents navigation", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
+  await openSection(page, "Advanced");
   await page.evaluate((name) => new Promise<void>((acquired) => {
     const harness = window as Window & { releaseTestSettingsLock?: () => void };
     const hold = new Promise<void>((release) => { harness.releaseTestSettingsLock = release; });

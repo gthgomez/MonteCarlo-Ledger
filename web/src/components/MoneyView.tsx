@@ -377,15 +377,18 @@ export function MoneyView({
           : "This balance uses transactions dated today or earlier. Expected paychecks appear on their scheduled dates."}
       >
         {startingBalanceCents !== null && (
-          <div className="rounded-xl border border-line bg-inset p-4">
+          <div className="mg-glass-signature p-4 sm:p-5">
+            <div className="mg-art-clip" aria-hidden="true">
+              <img src="/assets/hero-wave.svg" alt="" className="mg-hero-wave" />
+            </div>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs font-medium uppercase tracking-wide text-muted">Cash on hand today</p>
-                <p className="mt-1 break-words text-3xl font-semibold tabular-nums text-ink sm:text-4xl">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">Cash on hand today</p>
+                <p className="mt-1 break-words text-3xl font-bold tabular-nums tracking-tight text-ink sm:text-4xl">
                   {formatMoney(startingBalanceCents)}
                 </p>
               </div>
-              <span className="inline-flex items-center rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-muted">
+              <span className="mg-pill">
                 One cash pool
               </span>
             </div>

@@ -1,4 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <path fill="#163a31" d="M0 0h512v512H0z"/>
-  <path fill="none" stroke="#d9f6aa" stroke-linecap="round" stroke-linejoin="round" stroke-width="22" d="M154 349c13-67 64-96 127-116m-74 62c-45 0-61-31-50-69 19-67 103-48 191-75-3 85-43 160-113 160-24 0-43-8-56-24"/>
+  <defs>
+    <radialGradient id="mc-bg-glow" cx="28%" cy="22%" r="76%">
+      <stop offset="0%" stop-color="#2159CE" stop-opacity="0.65" />
+      <stop offset="56%" stop-color="#133359" stop-opacity="0.96" />
+      <stop offset="100%" stop-color="#071326" />
+    </radialGradient>
+    <linearGradient id="mc-provisional-m" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8AF8FF" />
+      <stop offset="100%" stop-color="#A98AFF" />
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="120" fill="url(#mc-bg-glow)" stroke="#4876AB" stroke-width="8" />
+  <path
+    d="M96 368 L176 136 L264 296 L352 136 L424 368 M264 296 L424 240"
+    stroke="url(#mc-provisional-m)"
+    stroke-width="32"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    fill="none"
+  />
+  <circle cx="264" cy="296" r="18.4" fill="#EBFAFF" />
 </svg>
