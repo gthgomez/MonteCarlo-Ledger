@@ -1,19 +1,25 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { amortize } from "@/contract/debt";
-import { cautiousAmountHeading, cautiousAmountShortName, type Assumptions } from "@/lib/assumptions";
-import { addDaysIso } from "@/lib/dates";
+import {
+  cautiousAmountHeading,
+  cautiousAmountShortName,
+  quantilePlainName,
+  type Assumptions,
+} from "@/lib/assumptions";
+import { addDaysIso, formatDateLabel } from "@/lib/dates";
 import {
   addInstallmentDebt,
   updateLiabilityBalance,
+  updateLiabilityMinimum,
   aprPercentToBasisPoints,
   dollarsToCents,
   parseDollarsToCents,
   removeLiability,
   type EditResult,
 } from "@/lib/ledger-edits";
-import { explainEngineCode, formatMoney, formatProbability } from "@/lib/money-format";
+import { explainEngineCode, formatDollarsInput, formatMoney, formatProbability } from "@/lib/money-format";
 import { evenSetAside, formatCautiousSpend } from "@/lib/present";
 import {
   evaluateBillAmount,
@@ -58,18 +64,60 @@ function withKey<V>(map: Map<string, V>, key: string, value: V): Map<string, V> 
   return next;
 }
 
+interface ComparisonRow {
+  label: string;
+  from: string;
+  to: string;
+  requiresGuidance?: true;
+}
+
+function comparisonRows(
+  base: ModelOutcome,
+  compared: ModelOutcome,
+  showGuidance: boolean
+): ComparisonRow[] {
+  const rows: ComparisonRow[] = [];
+  if (showGuidance) {
+    rows.push({
+      label: cautiousAmountHeading(base.quantileNum, base.quantileDen),
+      from: formatCautiousSpend(base.safeSpendCents, base.reserveCents),
+      to: formatCautiousSpend(compared.safeSpendCents, compared.reserveCents),
+      requiresGuidance: true,
+    });
+    rows.push({
+      label: "Chance of running short",
+      from: formatProbability(base.overdraftPpm),
+      to: formatProbability(compared.overdraftPpm),
+      requiresGuidance: true,
+    });
+  }
+  rows.push({
+    label: "Lowest point if the schedule is exact",
+    from: formatMoney(base.projectedLowCents),
+    to: formatMoney(compared.projectedLowCents),
+  });
+  rows.push({
+    label: "Ending balance if the schedule is exact",
+    from: formatMoney(base.endingBalanceCents),
+    to: formatMoney(compared.endingBalanceCents),
+  });
+  return rows;
+}
+
 function Compare({
   title,
   base,
   next,
   showGuidance,
   note,
+  onKeep,
 }: {
   title: string;
   base: ModelOutcome;
   next: EvalResult;
   showGuidance: boolean;
   note: string;
+  onKeep?: (rows: ComparisonRow[]) => void;
 }) {
   if (next.status === "error") {
     return (
@@ -79,14 +127,7 @@ function Compare({
     );
   }
   const compared = next.outcome;
-  const rows = [
-    ...(showGuidance ? [
-      [cautiousAmountHeading(base.quantileNum, base.quantileDen), formatCautiousSpend(base.safeSpendCents, base.reserveCents), formatCautiousSpend(compared.safeSpendCents, compared.reserveCents)],
-      ["Chance of running short", formatProbability(base.overdraftPpm), formatProbability(compared.overdraftPpm)],
-    ] : []),
-    ["Lowest point if the schedule is exact", formatMoney(base.projectedLowCents), formatMoney(compared.projectedLowCents)],
-    ["Ending balance if the schedule is exact", formatMoney(base.endingBalanceCents), formatMoney(compared.endingBalanceCents)],
-  ];
+  const rows = comparisonRows(base, compared, showGuidance);
   return (
     <div className="min-w-0 rounded-xl border border-line bg-inset p-4">
       <h3 className="text-base font-semibold">{title}</h3>
@@ -101,13 +142,13 @@ function Compare({
             </tr>
           </thead>
           <tbody>
-            {rows.map(([label, from, to]) => (
-              <tr key={label} className="border-t border-line">
+            {rows.map((row) => (
+              <tr key={row.label} className="border-t border-line">
                 <th scope="row" className="py-2 pr-3 font-medium">
-                  {label}
+                  {row.label}
                 </th>
-                <td className="py-2 pr-3 tabular-nums">{from}</td>
-                <td className="py-2 tabular-nums font-semibold">{to}</td>
+                <td className="py-2 pr-3 tabular-nums">{row.from}</td>
+                <td className="py-2 tabular-nums font-semibold">{row.to}</td>
               </tr>
             ))}
           </tbody>
@@ -119,9 +160,93 @@ function Compare({
         </p>
       )}
       {note && <p className="mt-3 text-sm text-muted">{note}</p>}
+      {onKeep && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="quiet" onClick={() => onKeep(rows)}>
+            Keep this comparison
+          </Button>
+          <span className="text-xs text-muted">Kept on this screen only; nothing is saved.</span>
+        </div>
+      )}
     </div>
   );
 }
+
+interface KeptComparison {
+  id: string;
+  label: string;
+  detail: string;
+  rows: ComparisonRow[];
+}
+
+function PlanBaseline({ base, showGuidance }: { base: ModelOutcome; showGuidance: boolean }) {
+  const cautious = showGuidance
+    ? base.safeSpendCents < 0
+      ? formatCautiousSpend(base.safeSpendCents, base.reserveCents)
+      : formatMoney(base.safeSpendCents)
+    : null;
+  return (
+    <section
+      aria-labelledby="plan-baseline-heading"
+      className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card"
+    >
+      <div className="bg-[color:var(--forest)] px-4 py-4 text-[color:var(--forest-text)] sm:px-6">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[color:var(--signature)]">Your plan right now</p>
+            <h2 id="plan-baseline-heading" className="mt-1 text-xl font-semibold tracking-tight text-[color:var(--forest-text)]">
+              Where the exact schedule lands
+            </h2>
+          </div>
+          <span className="rounded-full border border-[color:var(--forest-muted)] px-2.5 py-0.5 text-xs font-medium text-[color:var(--forest-muted)]">
+            {base.horizonDays}-day window
+          </span>
+        </div>
+        <p className="mt-1 max-w-3xl text-sm text-[color:var(--forest-muted)]">
+          Every comparison below starts from these figures. They come from the same engine and assumptions as the rest of
+          the app.
+        </p>
+      </div>
+      <div className="p-4 sm:p-6">
+        <dl className="grid gap-3 sm:grid-cols-3">
+          <div className="min-w-0 rounded-xl border border-line bg-inset p-3">
+            <dt className="text-xs font-semibold uppercase tracking-[0.08em] text-muted">
+              Lowest point if the schedule is exact
+            </dt>
+            <dd className="mt-1 text-xl font-semibold tabular-nums tracking-tight text-ink">
+              {formatMoney(base.projectedLowCents)}
+            </dd>
+            <dd className="text-xs text-muted">On {formatDateLabel(base.projectedLowDate)}</dd>
+          </div>
+          <div className="min-w-0 rounded-xl border border-line bg-inset p-3">
+            <dt className="text-xs font-semibold uppercase tracking-[0.08em] text-muted">
+              Ending balance if the schedule is exact
+            </dt>
+            <dd className="mt-1 text-xl font-semibold tabular-nums tracking-tight text-ink">
+              {formatMoney(base.endingBalanceCents)}
+            </dd>
+            <dd className="text-xs text-muted">At the end of the {base.horizonDays}-day plan</dd>
+          </div>
+          {cautious !== null && (
+            <div className="min-w-0 rounded-xl border border-line bg-accent-soft p-3">
+              <dt className="text-xs font-semibold uppercase tracking-[0.08em] text-muted">
+                {cautiousAmountHeading(base.quantileNum, base.quantileDen)}
+              </dt>
+              <dd className="mt-1 text-xl font-semibold tabular-nums tracking-tight text-ink">{cautious}</dd>
+              <dd className="text-xs text-muted">Uses the {quantilePlainName(base.quantileNum, base.quantileDen)} modeled low point</dd>
+            </div>
+          )}
+        </dl>
+        {!showGuidance && (
+          <p className="mt-3 text-sm text-muted">
+            Modeled risk and the cautious amount stay hidden until the schedule has usable bill dates.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 
 export function PlanView({
   state,
@@ -169,6 +294,8 @@ export function PlanView({
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [debtName, setDebtName] = useState("");
   const [debtBalance, setDebtBalance] = useState("");
+  const [minimumErrors, setMinimumErrors] = useState<Map<string, string>>(() => new Map());
+  const [minimumNotice, setMinimumNotice] = useState("");
   const [debtApr, setDebtApr] = useState("");
   const [debtMin, setDebtMin] = useState("");
   const [debtDueDay, setDebtDueDay] = useState("");
@@ -181,6 +308,9 @@ export function PlanView({
   const [balanceDrafts, setBalanceDrafts] = useState<Map<string, string>>(() => new Map());
   const [balanceErrors, setBalanceErrors] = useState<Map<string, string>>(() => new Map());
   const [openBalanceId, setOpenBalanceId] = useState<string | null>(null);
+  const [keptComparisons, setKeptComparisons] = useState<KeptComparison[]>([]);
+  const [keptNotice, setKeptNotice] = useState("");
+  const keptCounter = useRef(0);
 
   // No scenario is evaluated while the ledger cannot be forecast. This is not
   // only a display guard: it keeps a failed ledger from producing any estimate
@@ -220,6 +350,7 @@ export function PlanView({
       : null,
     [base, question, hasOutstandingDebt, paymentPreview, state, asOf, assumptions]
   );
+  const selectedBill = state.payments.find((payment) => String(payment.id) === billId);
 
   const goalCents = dollarsToCents(Number(goal));
   const monthCount = Number(months);
@@ -247,10 +378,29 @@ export function PlanView({
     { id: "debt", label: "How do I pay off debt?" },
   ];
 
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const currentIndex = tabs.findIndex((tab) => tab.id === question);
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % tabs.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = tabs.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = tabs[nextIndex];
+    setQuestion(next.id);
+    document.getElementById(`plan-tab-${next.id}`)?.focus();
+  }
+
   async function submitDebt(event: React.FormEvent) {
     event.preventDefault();
-    const balance = dollarsToCents(Number(debtBalance));
-    const min = dollarsToCents(Number(debtMin));
+    const balance = parseDollarsToCents(debtBalance);
+    const min = parseDollarsToCents(debtMin);
     const apr = aprPercentToBasisPoints(debtApr);
     if (!debtName.trim() || balance === null || min === null || apr === null) {
       setDebtError("Enter a name, the amount you owe, a minimum payment, and a rate such as 21.99.");
@@ -264,7 +414,7 @@ export function PlanView({
       dueDay: debtDueDay,
       linkedPaymentId,
     };
-    const dueDay = selectedPayment?.due_day ?? Number(debtDueDay);
+    const dueDay = selectedPayment?.due_day ?? (debtDueDay.trim() ? Number(debtDueDay) : undefined);
     const result = addInstallmentDebt(state, {
       name: debtName,
       balanceCents: balance,
@@ -305,6 +455,18 @@ export function PlanView({
     setPaymentPreview({ amountCents, date: paymentDate });
   }
 
+  function keepComparison(label: string, detail: string, rows: ComparisonRow[]) {
+    keptCounter.current += 1;
+    const id = `kept-comparison-${keptCounter.current}`;
+    setKeptComparisons((current) => [...current, { id, label, detail, rows }]);
+    setKeptNotice(`Kept ${label}. It stays on this screen only.`);
+  }
+
+  function discardComparison(item: KeptComparison) {
+    setKeptComparisons((current) => current.filter((entry) => entry.id !== item.id));
+    setKeptNotice(`Discarded ${item.label}.`);
+  }
+
   function openBalanceEditor(debt: LiabilityItem) {
     // Reopening is not a discard: the typed value and any failure stay with the
     // row until its own save succeeds or its own Cancel removes them.
@@ -314,7 +476,7 @@ export function PlanView({
   async function saveBalance(debt: LiabilityItem, event: React.FormEvent) {
     event.preventDefault();
     const submitted = balanceDrafts.get(debt.id) ?? "";
-    const balance = dollarsToCents(Number(submitted));
+    const balance = parseDollarsToCents(submitted);
     const result = updateLiabilityBalance(state, debt.id, balance ?? NaN);
     if (!result.ok) {
       setBalanceErrors((current) => withKey(current, debt.id, result.error));
@@ -357,6 +519,31 @@ export function PlanView({
     setOpenBalanceId((current) => (current === debt.id ? null : current));
     // Only a successful removal discards this row's draft and its marker.
     onDiscardDraft(balanceDraftKey(debt.id));
+    onDiscardDraft(`debt:minimum:${debt.id}`);
+  }
+
+  async function saveMinimum(debt: LiabilityItem, event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const entered = String(new FormData(form).get("minimum") ?? "");
+    const cents = parseDollarsToCents(entered);
+    const result = updateLiabilityMinimum(state, debt.id, cents ?? NaN);
+    if (!result.ok) {
+      setMinimumErrors((current) => withKey(current, debt.id, result.error));
+      return;
+    }
+    const saved = await onEdit(result, `debt:minimum:${debt.id}`);
+    if (!saved.ok) {
+      setMinimumErrors((current) => withKey(current, debt.id, saved.error));
+      return;
+    }
+    setMinimumErrors((current) => withoutKey(current, debt.id));
+    setMinimumNotice(`Updated the required payment for ${debt.name}.`);
+    const details = form.closest("details");
+    if (details) {
+      details.open = false;
+      details.querySelector("summary")?.focus();
+    }
   }
 
   // Recorded-debt editing is deliberately independent of the selected decision
@@ -365,6 +552,7 @@ export function PlanView({
   // both the normal and recovery layouts.
   const debtManagement = (base === null || question === "debt") && (
     <fieldset disabled={saving} className="m-0 min-w-0 space-y-3 border-0 p-0">
+      <p role="status" className="text-sm text-muted empty:hidden">{minimumNotice}</p>
       <ul className="divide-y divide-line">
         {state.liabilities.map((debt) => (
           <li key={debt.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
@@ -415,10 +603,28 @@ export function PlanView({
                 )}
               </form>
             )}
+            {debt.is_active !== false && (
+              <details className="w-full">
+                <summary className="flex min-h-11 cursor-pointer items-center font-medium">
+                  Change required payment
+                </summary>
+                <form className="grid max-w-sm gap-2 pb-3" onSubmit={(event) => void saveMinimum(debt, event)}>
+                  <label className="text-sm font-medium">
+                    {debt.kind === "revolving" ? "Minimum floor" : "Required payment"} for {debt.name} ($)
+                    <input name="minimum" inputMode="decimal" className={`${fieldClass} mt-1`}
+                      key={debt.min_payment_floor_cents ?? debt.min_payment_cents}
+                      defaultValue={formatDollarsInput(debt.kind === "revolving" ? debt.min_payment_floor_cents ?? 0 : debt.min_payment_cents)} />
+                  </label>
+                  {debt.kind === "revolving" && <p className="text-muted">The plan uses the larger of this amount and the lender’s percentage of the balance.</p>}
+                  {minimumErrors.get(debt.id) && <p role="alert" className="text-danger">{minimumErrors.get(debt.id)}</p>}
+                  <div><Button type="submit" variant="quiet">Save required payment</Button></div>
+                </form>
+              </details>
+            )}
           </li>
         ))}
       </ul>
-      <form onSubmit={submitDebt} className="grid gap-3 sm:grid-cols-2">
+      <form onSubmit={submitDebt} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-sm font-medium">
           Debt name
           <input className={`${fieldClass} mt-1`} value={debtName} onChange={(e) => setDebtName(e.target.value)} />
@@ -440,18 +646,20 @@ export function PlanView({
           <select className={`${fieldClass} mt-1`} value={linkedPaymentId} onChange={(e) => setLinkedPaymentId(e.target.value)}>
             <option value="">No matching bill</option>
             {state.payments
-              .filter((payment) => payment.recurrence === "Monthly" && payment.due_day)
+              .filter((payment) => (payment.recurrence === "Monthly" && payment.due_day)
+                || (payment.recurrence === "One-time" && payment.due_date))
               .filter((payment) => !(state.liabilities ?? []).some(
                 (debt) => debt.linked_payment_id != null && String(debt.linked_payment_id) === String(payment.id)
               ))
               .map((payment) => (
                 <option key={String(payment.id)} value={String(payment.id)}>
-                  {payment.name} · {formatMoney(payment.amount_cents)} · day {payment.due_day}
+                  {payment.name} · {formatMoney(payment.amount_cents)} · {payment.recurrence === "Monthly"
+                    ? `day ${payment.due_day}` : formatDateLabel(payment.due_date!)}
                 </option>
               ))}
           </select>
         </label>
-        {!selectedPayment && (
+        {selectedPayment?.recurrence !== "Monthly" && (
           <label className="text-sm font-medium">
             Usual payment day (1–31)
             <input
@@ -497,20 +705,29 @@ export function PlanView({
 
   return (
     <div className="space-y-4">
+      <PlanBaseline base={base} showGuidance={showGuidance} />
       <Panel
         title="Try a decision"
         lede="Each comparison uses the same engine as the rest of the app. Results are estimates from your assumptions, not guarantees. Nothing is saved until you edit the ledger itself."
       >
-        <div role="tablist" aria-label="Decisions" className="flex flex-wrap gap-2">
+        <div
+          role="tablist"
+          aria-label="Decisions"
+          className="flex flex-wrap gap-2"
+          onKeyDown={handleTabKeyDown}
+        >
           {tabs.map((tab) => (
             <button
               key={tab.id}
+              id={`plan-tab-${tab.id}`}
               type="button"
               role="tab"
               aria-selected={question === tab.id}
+              aria-controls="plan-tabpanel"
+              tabIndex={question === tab.id ? 0 : -1}
               disabled={saving}
               onClick={() => setQuestion(tab.id)}
-              className={`min-h-11 shrink-0 rounded-lg px-3 text-sm font-semibold disabled:opacity-50 ${
+              className={`min-h-11 max-w-full break-words rounded-lg px-3 text-sm font-semibold disabled:opacity-50 ${
                 question === tab.id ? "bg-accent text-on-accent" : "border border-line bg-inset text-ink"
               }`}
             >
@@ -525,8 +742,10 @@ export function PlanView({
           </div>
         )}
 
+        <div role="tabpanel" id="plan-tabpanel" aria-labelledby={`plan-tab-${question}`}>
+
         {question === "purchase" && purchase && (
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div>
               <label className="block text-sm font-medium">
                 Purchase Amount{purchaseCents === null ? "" : `: ${formatMoney(purchaseCents)}`}
@@ -579,11 +798,20 @@ export function PlanView({
               base={base}
               next={purchase}
               showGuidance={showGuidance}
+              onKeep={(rows) =>
+                keepComparison(
+                  "Purchase comparison",
+                  `${formatMoney(purchaseCents ?? 0)} on ${formatDateLabel(purchaseDate)}`,
+                  rows
+                )
+              }
               note={
                 showGuidance && purchase.status === "ok"
                   ? purchase.outcome.safeSpendCents >= 0
                     ? `In this simulation the ${cautiousAmountShortName(base.quantileNum, base.quantileDen)} stays at or above zero after the purchase. That is a model estimate, not a guarantee.`
-                    : `In this simulation the ${cautiousAmountShortName(base.quantileNum, base.quantileDen)} goes below zero. That is a model estimate, not a guarantee you will overdraw.`
+                    : purchase.outcome.reserveCents > 0
+                      ? "In this simulation, the selected modeled low point is below your reserve after the purchase. That does not necessarily mean the balance falls below zero."
+                      : "In this simulation, the selected modeled low point falls below zero after the purchase. That is a model estimate, not a guarantee you will overdraw."
                   : ""
               }
             />
@@ -591,7 +819,7 @@ export function PlanView({
         )}
 
         {question === "delay" && delay && (
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <label className="block text-sm font-medium">
               Paycheck arrives late by {delayDays} {delayDays === 1 ? "day" : "days"}
               <input
@@ -612,13 +840,20 @@ export function PlanView({
               base={base}
               next={delay}
               showGuidance={showGuidance}
+              onKeep={(rows) =>
+                keepComparison(
+                  "Late paycheck comparison",
+                  `Paycheck delayed ${delayDays} ${delayDays === 1 ? "day" : "days"}`,
+                  rows
+                )
+              }
               note="This compares cash if payday moves. It does not estimate how likely a delay is."
             />
           </div>
         )}
 
         {question === "bill" && (
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             {state.payments.length === 0 || !bill ? (
               <Notice tone="info">Add a bill first. There is no bill amount to change.</Notice>
             ) : (
@@ -655,6 +890,13 @@ export function PlanView({
                   base={base}
                   next={bill}
                   showGuidance={showGuidance}
+                  onKeep={(rows) =>
+                    keepComparison(
+                      "Changed bill comparison",
+                      `${selectedBill?.name ?? "Bill"} at ${formatMoney(Math.round(billAmount * 100))}`,
+                      rows
+                    )
+                  }
                   note="In this simulation only that bill's amount changes. Other assumptions stay as they are."
                 />
               </>
@@ -664,7 +906,7 @@ export function PlanView({
 
         {question === "aside" && asideResult && (
           <div className="mt-4 space-y-4">
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div>
                 <label className="block text-sm font-medium">
                   Set aside ${aside.toLocaleString("en-US")} each month
@@ -682,7 +924,7 @@ export function PlanView({
                   Setting money aside is modeled as a monthly payment leaving this account. It does not create a separate
                   savings balance, and it does not earn interest.
                 </p>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="text-sm font-medium">
                     Target ($)
                     <input className={`${fieldClass} mt-1`} inputMode="decimal" value={goal} onChange={(e) => setGoal(e.target.value)} />
@@ -706,6 +948,13 @@ export function PlanView({
                 base={base}
                 next={asideResult}
                 showGuidance={showGuidance}
+                onKeep={(rows) =>
+                  keepComparison(
+                    "Monthly set-aside comparison",
+                    `${formatMoney(Math.round(aside * 100))} each month`,
+                    rows
+                  )
+                }
                 note="The ending balance here is what would remain in this account, not a savings pile. In this simulation the difference is the cash-flow effect of moving the money out."
               />
             </div>
@@ -771,7 +1020,7 @@ export function PlanView({
                 check what your lender will accept or change.
                 </p>
                 <form className="space-y-3" onSubmit={compareExtraPayment}>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <label className="block min-w-0 text-sm font-medium">
                       One-time extra payment ($)
                       <input className={`${fieldClass} mt-1`} inputMode="decimal" value={paymentDollars}
@@ -802,6 +1051,15 @@ export function PlanView({
                       base={base}
                       next={extraPayment}
                       showGuidance={showGuidance}
+                      onKeep={(rows) =>
+                        keepComparison(
+                          "Extra debt payment comparison",
+                          paymentPreview
+                            ? `${formatMoney(paymentPreview.amountCents)} on ${formatDateLabel(paymentPreview.date)}`
+                            : "One-time extra payment",
+                          rows
+                        )
+                      }
                       note="In the exact schedule this amount leaves on the date you chose. The other dated payments stay the same."
                     />
                   )}
@@ -815,6 +1073,62 @@ export function PlanView({
             </Explain>
           </div>
         )}
+
+        </div>
+
+        {keptComparisons.length > 0 && (
+          <section aria-labelledby="plan-kept-heading" className="mt-6 border-t border-line pt-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 id="plan-kept-heading" className="text-base font-semibold">
+                Kept comparisons
+              </h3>
+              <p className="text-xs text-muted">On this screen only · not saved</p>
+            </div>
+            <p className="mt-1 text-sm text-muted">
+              These snapshots use the plan as it was when you kept them. They are not recalculated if the ledger or
+              assumptions change.
+            </p>
+            <ul className="mt-3 grid gap-3 lg:grid-cols-2">
+              {keptComparisons.map((item) => (
+                <li key={item.id} className="min-w-0 rounded-xl border border-line bg-inset p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">{item.label}</p>
+                      {item.detail && <p className="text-xs text-muted">{item.detail}</p>}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="quiet"
+                      onClick={() => discardComparison(item)}
+                      aria-label={`Discard kept comparison: ${item.label}`}
+                    >
+                      Discard
+                    </Button>
+                  </div>
+                  <dl className="mt-2 space-y-1 text-xs">
+                    {item.rows.filter((row) => showGuidance || !row.requiresGuidance).map((row) => (
+                      <div
+                        key={row.label}
+                        className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-line pt-1"
+                      >
+                        <dt className="text-muted">{row.label}</dt>
+                        <dd className="tabular-nums text-right">
+                          <span className="text-muted">{row.from}</span>
+                          <span aria-hidden="true"> → </span>
+                          <span className="sr-only"> changed to </span>
+                          <span className="font-semibold text-ink">{row.to}</span>
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <p className="sr-only" role="status" aria-live="polite">
+          {keptNotice}
+        </p>
       </Panel>
     </div>
   );

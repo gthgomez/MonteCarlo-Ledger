@@ -15,9 +15,13 @@ CREATE TABLE IF NOT EXISTS payments (
     name TEXT NOT NULL,
     amount INTEGER NOT NULL, -- Stored in cents
     due_day INTEGER, -- Day of the month (1-31) for monthly payments
-    recurrence TEXT CHECK(recurrence IN ('Monthly', 'One-time', 'Weekly', 'Bi-weekly')) NOT NULL,
+    recurrence TEXT CHECK(recurrence IN (
+        'Monthly', 'One-time', 'Weekly', 'Bi-weekly', 'Semi-monthly',
+        'Bi-monthly', 'Quarterly', 'Semiannual', 'Annual', 'Custom'
+    )) NOT NULL,
     due_date DATE, -- Specific date for one-time, weekly, bi-weekly payments
-    is_auto_withdraw BOOLEAN DEFAULT 1
+    is_auto_withdraw BOOLEAN DEFAULT 1,
+    interval_days INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS transactions (
@@ -43,6 +47,7 @@ CREATE TABLE IF NOT EXISTS bill_occurrences (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     original_due_date TEXT,
     is_user_modified INTEGER NOT NULL DEFAULT 0,
+    amount_cents_override INTEGER,
     FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE,
     FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL
 );

@@ -89,11 +89,11 @@ test("a queued one-time bill keeps its submitted default date through midnight a
   const initial = ledger([subscription]);
   await seed(page, initial, { useFixedTime: false });
   await page.getByRole("button", { name: "Bills", exact: true }).click();
-  const add = page.getByRole("button", { name: "Add Recurring Bill" });
+  const add = page.getByRole("button", { name: "Add bill" });
   const form = page.locator("form").filter({ has: add });
   const nextDate = form.getByLabel("Next date", { exact: true });
   await form.getByLabel("Bill name").fill("Synthetic one-time bill");
-  await form.getByLabel("Amount ($)").fill("12.34");
+  await form.getByLabel("Amount ($)", { exact: true }).fill("12.34");
   await form.getByLabel("How often").selectOption("One-time");
   await expect(nextDate).toHaveValue(AS_OF);
 
@@ -362,10 +362,10 @@ test("cash already reflecting a past payment marks the bill paid without a new d
   // Enter the overdue one-time bill through the ordinary Add Bill form.
   await page.getByRole("button", { name: "Bills", exact: true }).click();
   await page.getByLabel("Bill name").fill("Car repair");
-  await page.getByLabel("Amount ($)").fill("900");
+  await page.getByLabel("Amount ($)", { exact: true }).fill("900");
   await page.getByLabel("How often").selectOption("One-time");
   await page.getByLabel("Next date").fill("2026-11-09");
-  await page.getByRole("button", { name: "Add Recurring Bill" }).click();
+  await page.getByRole("button", { name: "Add bill" }).click();
 
   const row = page.locator('li[aria-label="Car repair due Nov 9, 2026"]');
   await expect(row).toBeVisible();

@@ -5,24 +5,29 @@ import {
   addBill,
   addIncomeSchedule,
   addInstallmentDebt,
+  changeBillOccurrenceAmount,
   aprPercentToBasisPoints,
   createStarterLedger,
   deleteCashTransaction,
   dollarsToCents,
   editCashTransaction,
-  linkPostedExpenseToPastOneTimeBill,
+  editBill,
+  linkPostedExpenseToPastBill as linkPostedExpenseToPastOneTimeBill,
   markBillOccurrencePaid,
-  markPastOneTimeBillPaidWithoutExpense,
+  markPastBillPaidWithoutExpense as markPastOneTimeBillPaidWithoutExpense,
+  markUpcomingBillPaidWithoutExpense,
   moveBillOccurrence,
   parseDollarsToCents,
-  postedExpenseMatchesForPastOneTimeBill,
+  postedExpenseMatchesForPastBill as postedExpenseMatchesForPastOneTimeBill,
   reconcileBalance,
   recordCashflow,
+  recordPaydayReceipt,
   removePayment,
+  reopenBillWithoutExpense,
 } from "../ledger-edits";
 import { SAMPLE_LEDGER_STATE, type LedgerState } from "../types";
 import { transactionSumCents } from "../present";
-import { unresolvedPastOneTimeSlots } from "../scenario-builder";
+import { buildScenarioFromLedger, unresolvedPastOneTimeSlots } from "../scenario-builder";
 import { formatDollarsInput } from "../money-format";
 
 test("dollar entry becomes integer cents", () => {
@@ -121,13 +126,15 @@ test("a monthly bill without a due day is rejected", () => {
   assert.equal(result.ok, false);
 });
 
-test("removing a bill drops its occurrences and leaves the original ledger alone", () => {
+test("a mistaken bill can be removed, but removal cannot erase payment history", () => {
   const before = structuredClone(SAMPLE_LEDGER_STATE);
-  const result = removePayment(SAMPLE_LEDGER_STATE, "pmt-2");
+  const protectedHistory = removePayment(SAMPLE_LEDGER_STATE, "pmt-2");
+  assert.equal(protectedHistory.ok, false);
+  const result = removePayment(SAMPLE_LEDGER_STATE, "pmt-3");
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.equal(result.state.payments.some((payment) => payment.id === "pmt-2"), false);
-  assert.equal(result.state.bill_occurrences.some((row) => row.payment_id === "pmt-2"), false);
+  assert.equal(result.state.payments.some((payment) => payment.id === "pmt-3"), false);
+  assert.equal(result.state.bill_occurrences.some((row) => row.payment_id === "pmt-3"), false);
   assert.deepEqual(SAMPLE_LEDGER_STATE, before);
 });
 
@@ -228,6 +235,132 @@ test("income and installment debt can be added without breaking validation", () 
     minPaymentCents: 2_500,
   });
   assert.equal(debt.ok, true);
+});
+
+test("a same-day payday receipt moves the paycheck from forecast to actual cash", () => {
+  const state = occurrenceState();
+  state.incomes.push({
+    id: 42, name: "Job", amount_cents: 4_500, expected_amount: 5_000,
+    frequency: "Weekly", last_payday: "2027-01-01", next_payday: "2027-01-08",
+  });
+  const before = structuredClone(state);
+  const date = "2027-01-08";
+  const input = {
+    incomeId: "42", scheduledDate: date, expectedUpdatedAt: state.updated_at, date, amountCents: 4_250,
+  };
+
+  const generic = recordCashflow(state, {
+    kind: "Income", date, amountCents: input.amountCents, category: "Income", description: "Paycheck: Job",
+  });
+  assert.ok(generic.ok);
+  assert.deepEqual(generic.state.incomes, before.incomes);
+  assert.equal(buildScenarioFromLedger(generic.state, date, 10).events[0].amount_cents, 5_000);
+
+  const result = recordPaydayReceipt(state, input);
+  assert.ok(result.ok);
+  assert.deepEqual(result.state.incomes, [{
+    ...before.incomes[0], last_payday: date, next_payday: "2027-01-15", expected_amount: null,
+  }]);
+  assert.deepEqual(result.state.transactions, [...before.transactions, {
+    id: "tx-2", type: "Income", amount_cents: 4_250, date, category: "Income", description: "Paycheck: Job",
+  }]);
+  assert.equal(result.state.current_balance_cents, 14_250);
+  const scenario = buildScenarioFromLedger(result.state, date, 10);
+  assert.equal(scenario.starting_balance_cents, 14_250);
+  assert.deepEqual(
+    scenario.events.filter((event: { type: string }) => event.type === "income"),
+    [{ type: "income", date: "2027-01-15", amount_cents: 4_500, name: "Job" }],
+  );
+  assert.deepEqual(state, before);
+  assert.equal(recordPaydayReceipt(result.state, input).ok, false);
+  assert.equal(recordPaydayReceipt(result.state, {
+    ...input, expectedUpdatedAt: result.state.updated_at,
+  }).ok, false, "the consumed date is rejected even if the revision matches");
+});
+
+test("a receipt can consume the visible rolled-forward payday and keeps the monthly anchor", () => {
+  const state = occurrenceState();
+  state.incomes.push({
+    id: "monthly", name: "Job", amount_cents: 4_500, frequency: "Monthly",
+    last_payday: "2026-12-31", next_payday: "2027-01-31",
+  });
+  const february = recordPaydayReceipt(state, {
+    incomeId: "monthly", scheduledDate: "2027-02-28", expectedUpdatedAt: state.updated_at,
+    date: "2027-02-26", amountCents: 4_650, description: " Early deposit ",
+  });
+  assert.ok(february.ok);
+  assert.equal(february.state.transactions.at(-1)?.date, "2027-02-26");
+  assert.equal(february.state.transactions.at(-1)?.description, "Early deposit");
+  assert.equal(february.state.incomes[0].last_payday, "2027-02-28");
+  assert.equal(february.state.incomes[0].next_payday, "2027-03-31");
+  assert.equal("expected_amount" in february.state.incomes[0], false);
+
+  const march = recordPaydayReceipt(february.state, {
+    incomeId: "monthly", scheduledDate: "2027-03-31", expectedUpdatedAt: february.state.updated_at,
+    date: "2027-04-01", amountCents: 4_500,
+  });
+  assert.ok(march.ok);
+  assert.equal(march.state.incomes[0].next_payday, "2027-04-30");
+  const scenario = buildScenarioFromLedger(march.state, "2027-04-01", 70);
+  assert.deepEqual(
+    scenario.events.filter((event: { type: string }) => event.type === "income")
+      .map((event: { date: string }) => event.date),
+    ["2027-04-30", "2027-05-31"],
+  );
+});
+
+test("a one-time receipt closes only the chosen source even when schedule details are identical", () => {
+  const state = occurrenceState();
+  const date = "2027-01-08";
+  state.incomes.push({
+    id: "a", name: "Award", amount_cents: 1_000,
+    frequency: "One-time", last_payday: date, next_payday: date,
+  }, {
+    id: "b", name: "Award", amount_cents: 1_000,
+    frequency: "One-time", last_payday: date, next_payday: date,
+  });
+  const input = {
+    incomeId: "b", scheduledDate: date, expectedUpdatedAt: state.updated_at, date, amountCents: 1_000,
+  };
+
+  const result = recordPaydayReceipt(state, input);
+  assert.ok(result.ok);
+  assert.deepEqual(result.state.incomes, [state.incomes[0]]);
+  assert.equal(result.state.current_balance_cents, 11_000);
+  assert.equal(result.state.transactions.length, 2);
+  assert.equal(recordPaydayReceipt(result.state, {
+    ...input, expectedUpdatedAt: result.state.updated_at,
+  }).ok, false);
+});
+
+test("payday receipt validation leaves cash and schedule intact on failure", () => {
+  const state = occurrenceState();
+  state.incomes.push({
+    id: "pay", name: "Job", amount_cents: 4_500, frequency: "Bi-weekly",
+    last_payday: "2027-01-01", next_payday: "2027-01-15",
+  });
+  const before = structuredClone(state);
+  const date = "2027-01-15";
+  const input = {
+    incomeId: "pay", scheduledDate: date, expectedUpdatedAt: state.updated_at, date, amountCents: 4_250,
+  };
+  for (const invalid of [
+    { incomeId: "Job" },
+    { expectedUpdatedAt: "2027-01-02T00:00:00.000Z" },
+    { scheduledDate: "2027-01-16" },
+    { date: "2027-02-30" },
+    { amountCents: 0 },
+    { amountCents: 10.5 },
+    { amountCents: Number.MAX_SAFE_INTEGER },
+  ]) {
+    assert.equal(recordPaydayReceipt(state, { ...input, ...invalid }).ok, false);
+    assert.deepEqual(state, before);
+  }
+  const drifted = { ...state, current_balance_cents: state.current_balance_cents + 1 };
+  const result = recordPaydayReceipt(drifted, input);
+  assert.ok(!result.ok);
+  assert.match(result.error, /inconsistent with the transaction ledger/);
+  assert.deepEqual(drifted, { ...before, current_balance_cents: before.current_balance_cents + 1 });
 });
 
 const AS_OF = "2026-11-10";
@@ -431,6 +564,25 @@ test("a payment already reflected in starting cash is marked paid without a new 
   assert.equal(retry.state.transactions.length, 1);
   assert.equal(retry.state.bill_occurrences.length, 1);
   assert.deepEqual(retry.state.transactions, before.transactions);
+});
+
+test("reopening an already-reflected bill preserves a moved slot and its exact amount", () => {
+  const state: LedgerState = {
+    ...pastOneTimeState(),
+    version: "2.3",
+    bill_occurrences: [{
+      id: "moved", payment_id: "repair", due_date: "2026-11-20", original_due_date: "2026-11-09",
+      is_user_modified: true, amount_cents: 40_000, paid: false,
+    }],
+  };
+  const marked = markUpcomingBillPaidWithoutExpense(state, "repair", "2026-11-09", AS_OF);
+  assert.ok(marked.ok);
+  assert.deepEqual(marked.state.bill_occurrences, [{ ...state.bill_occurrences[0], paid: true }]);
+  assert.equal(marked.state.current_balance_cents, state.current_balance_cents);
+  const reopened = reopenBillWithoutExpense(marked.state, "repair", "2026-11-09");
+  assert.ok(reopened.ok);
+  assert.deepEqual(reopened.state.bill_occurrences, state.bill_occurrences);
+  assert.deepEqual(reopened.state.transactions, state.transactions);
 });
 
 test("marking a payment reflected fails closed outside unresolved past one-time slots", () => {
@@ -798,4 +950,47 @@ test("deleting a moved settlement reopens it in place, then settles and repeats 
   assert.equal(reopenedAgain.state.bill_occurrences[0].transaction_id, null);
   assert.equal(reopenedAgain.state.bill_occurrences[0].original_due_date, "2027-01-15");
   assert.equal(transactionSumCents(reopenedAgain.state.transactions), reopenedAgain.state.current_balance_cents);
+});
+
+test("a one-payment correction preserves the schedule through settlement, price change and reversal", () => {
+  const original = occurrenceState();
+  const override = changeBillOccurrenceAmount(original, "pmt-1", "2027-01-15", 3_500);
+  assert.ok(override.ok);
+  assert.deepEqual(buildScenarioFromLedger(override.state, "2027-01-01", 60).events.map(
+    ({ date, amount_cents }: { date: string; amount_cents: number }) => [date, amount_cents],
+  ), [["2027-01-15", -3_500], ["2027-02-15", -2_000]]);
+  const settled = markBillOccurrencePaid(override.state, "pmt-1", "2027-01-15", "2027-01-13");
+  assert.ok(settled.ok);
+  assert.equal(settled.state.current_balance_cents, 6_500);
+  const edited = editBill(settled.state, "pmt-1", {
+    name: "Corrected rent", amountCents: 2_500, recurrence: "Monthly", dueDay: 15,
+    autoWithdraw: false, asOf: "2027-01-13",
+  });
+  assert.ok(edited.ok);
+  assert.deepEqual(edited.state.bill_occurrences, settled.state.bill_occurrences);
+  assert.deepEqual(edited.state.transactions, settled.state.transactions);
+  const reopened = deleteCashTransaction(edited.state, edited.state.transactions[1].id!);
+  assert.ok(reopened.ok);
+  assert.equal(reopened.state.current_balance_cents, 10_000);
+  assert.deepEqual(buildScenarioFromLedger(reopened.state, "2027-01-13", 48).events.map(
+    ({ date, amount_cents }: { date: string; amount_cents: number }) => [date, amount_cents],
+  ), [["2027-01-15", -3_500], ["2027-02-15", -2_500]]);
+  assert.equal(original.bill_occurrences.length, 0);
+});
+
+test("editing a monthly due day never charges the already-paid month again", () => {
+  const before = occurrenceState();
+  const paid = markBillOccurrencePaid(before, "pmt-1", "2027-01-15", "2027-01-10");
+  assert.ok(paid.ok);
+  const changed = editBill(paid.state, "pmt-1", {
+    name: "Rent", amountCents: 2_000, recurrence: "Monthly", dueDay: 21,
+    autoWithdraw: false, asOf: "2027-01-10",
+  });
+  assert.ok(changed.ok);
+  assert.equal(changed.state.payments[0].due_date, "2027-02-21");
+  assert.deepEqual(changed.state.bill_occurrences, paid.state.bill_occurrences);
+  assert.deepEqual(changed.state.transactions, paid.state.transactions);
+  assert.deepEqual(buildScenarioFromLedger(changed.state, "2027-01-10", 60).events.map(
+    (row: {date: string}) => row.date,
+  ), ["2027-02-21"]);
 });

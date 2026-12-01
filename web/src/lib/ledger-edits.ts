@@ -1,5 +1,7 @@
+import { addDaysIso, addMonthsClamped } from "./dates";
+import { billFrequencies, billScheduleDates, firstMonthlyBillDate, isBillScheduleDate } from "./bill-schedule";
 import { parseLedgerState } from "./validate";
-import { unresolvedPastOneTimeSlots } from "./scenario-builder";
+import { nextIncomeDate, unresolvedPastBillSlots } from "./scenario-builder";
 import type { IncomeItem, LedgerState, PaymentItem } from "./types";
 
 export type EditResult = { ok: true; state: LedgerState } | { ok: false; error: string };
@@ -57,20 +59,6 @@ function appendPaidOccurrence(
   ];
 }
 
-function isScheduledPaymentDate(payment: PaymentItem, value: string): boolean {
-  if (payment.recurrence === "Monthly" && payment.due_day) {
-    const [year, month, day] = value.split("-").map(Number);
-    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    return day === Math.min(payment.due_day, lastDay);
-  }
-  if (!payment.due_date || payment.recurrence === "One-time") return payment.due_date === value;
-  const start = new Date(`${payment.due_date}T00:00:00Z`).getTime();
-  const current = new Date(`${value}T00:00:00Z`).getTime();
-  const days = Math.round((current - start) / 86_400_000);
-  const interval = payment.recurrence === "Weekly" ? 7 : 14;
-  return days >= 0 && days % interval === 0;
-}
-
 /** Mark one stable payment slot paid, atomically adding its matching expense transaction. */
 export function markBillOccurrencePaid(
   state: LedgerState,
@@ -88,13 +76,13 @@ export function markBillOccurrencePaid(
     (item) => String(item.payment_id) === String(paymentId) && occurrenceSlot(item) === slotDate,
   );
   if (occurrence?.paid) return { ok: true, state };
-  if (!occurrence && !isScheduledPaymentDate(payment, slotDate)) {
+  if (!occurrence && !isBillScheduleDate(payment, slotDate)) {
     return { ok: false, error: "This date is no longer on the bill’s schedule. Reopen the bill and try again." };
   }
   const transactionId = nextId("tx", next.transactions);
   const transaction = {
     id: transactionId,
-    amount_cents: -payment.amount_cents,
+    amount_cents: -(occurrence?.amount_cents ?? payment.amount_cents),
     category: "Bills",
     type: "Expense" as const,
     date: transactionDate,
@@ -134,25 +122,25 @@ function stableRowId(value: number | string | null | undefined): string | null {
 }
 
 /**
- * Posted expenses that could be the payment for one unresolved past one-time
+ * Posted expenses that could be the payment for one unresolved past
  * bill. This is a review aid, not an automatic match: a person must select one
  * explicitly. Candidates use the full exact amount, an Expense with a negative
  * sign, a date on or before `asOf`, a stable id, and no link from any existing
  * occurrence. Paid or moved occurrences already cover their slot through the
  * bill adapter's slot helper, so they never produce candidates.
  */
-export function postedExpenseMatchesForPastOneTimeBill(
+export function postedExpenseMatchesForPastBill(
   state: LedgerState,
   paymentId: number | string,
   slotDate: string,
   asOf: string,
 ): PostedExpenseMatch[] {
   if (!validIsoDate(slotDate) || !validIsoDate(asOf)) return [];
-  const slot = unresolvedPastOneTimeSlots(state, asOf).find(
+  const slot = unresolvedPastBillSlots(state, asOf).find(
     (candidate) => String(candidate.payment.id) === String(paymentId) && candidate.slotDate === slotDate,
   );
   if (!slot) return [];
-  const amountCents = slot.payment.amount_cents;
+  const amountCents = slot.amountCents;
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return [];
   const referenced = new Set<string>();
   for (const occurrence of state.bill_occurrences) {
@@ -181,13 +169,13 @@ export function postedExpenseMatchesForPastOneTimeBill(
 }
 
 /**
- * Record that an already-posted Expense paid one past one-time bill slot.
+ * Record that an already-posted Expense paid one unresolved past bill slot.
  * The transaction keeps its id, date, amount, and description; the balance is
  * unchanged. Only the bill occurrence is added, with the original due date as
  * both its due date and its stable slot, and `commit` reconciles the ledger.
  * Eligibility is rechecked here so a stale row cannot link the wrong expense.
  */
-export function linkPostedExpenseToPastOneTimeBill(
+export function linkPostedExpenseToPastBill(
   state: LedgerState,
   paymentId: number | string,
   slotDate: string,
@@ -201,13 +189,13 @@ export function linkPostedExpenseToPastOneTimeBill(
   if (transactionKey === null) return { ok: false, error: "Choose a recorded expense to link." };
   const payment = state.payments.find((item) => String(item.id) === String(paymentId));
   if (!payment) return { ok: false, error: "That bill no longer exists." };
-  if (payment.recurrence !== "One-time" || payment.due_date !== slotDate) {
-    return { ok: false, error: "Only a past one-time bill can link an existing recorded expense." };
+  if (!isBillScheduleDate(payment, slotDate)) {
+    return { ok: false, error: "That date is not on this bill’s schedule." };
   }
   if (!(slotDate < asOf)) {
     return { ok: false, error: "That bill is not past due yet. Resolve it on its scheduled date." };
   }
-  const match = postedExpenseMatchesForPastOneTimeBill(state, paymentId, slotDate, asOf)
+  const match = postedExpenseMatchesForPastBill(state, paymentId, slotDate, asOf)
     .find((item) => String(item.id) === transactionKey);
   if (!match) {
     return {
@@ -222,7 +210,7 @@ export function linkPostedExpenseToPastOneTimeBill(
 }
 
 /**
- * Mark a past one-time bill paid without posting a debit because the payment is
+ * Mark an unresolved past bill paid without posting a debit because the payment is
  * already included in the starting or reconciled cash balance (for example, it
  * is part of “Money you have now”). Only the paid occurrence is added, with a
  * null transaction id and the original scheduled date as its stable slot. No
@@ -230,7 +218,7 @@ export function linkPostedExpenseToPastOneTimeBill(
  * an already-paid slot with a transaction stays untouched and is rejected.
  * Eligibility is rechecked here so a stale row cannot mark a different slot.
  */
-export function markPastOneTimeBillPaidWithoutExpense(
+export function markPastBillPaidWithoutExpense(
   state: LedgerState,
   paymentId: number | string,
   slotDate: string,
@@ -241,8 +229,8 @@ export function markPastOneTimeBillPaidWithoutExpense(
   }
   const payment = state.payments.find((item) => String(item.id) === String(paymentId));
   if (!payment) return { ok: false, error: "That bill no longer exists." };
-  if (payment.recurrence !== "One-time" || payment.due_date !== slotDate) {
-    return { ok: false, error: "Only a past one-time bill can be marked paid without a new expense." };
+  if (!isBillScheduleDate(payment, slotDate)) {
+    return { ok: false, error: "That date is not on this bill’s schedule." };
   }
   if (!(slotDate < asOf)) {
     return { ok: false, error: "That bill is not past due yet. Resolve it on its scheduled date." };
@@ -256,14 +244,64 @@ export function markPastOneTimeBillPaidWithoutExpense(
     }
     return { ok: false, error: "That bill already has a recorded payment. Refresh the bill list." };
   }
-  const slot = unresolvedPastOneTimeSlots(state, asOf).find(
+  const slot = unresolvedPastBillSlots(state, asOf).find(
     (candidate) => String(candidate.payment.id) === String(paymentId) && candidate.slotDate === slotDate,
   );
   if (!slot) {
-    return { ok: false, error: "This is not a past one-time slot on the bill’s schedule. Refresh the bill list." };
+    return { ok: false, error: "This is not an unresolved past bill on the schedule. Refresh the bill list." };
   }
   const next = clone(state);
   appendPaidOccurrence(next, paymentId, slotDate, null);
+  next.updated_at = new Date().toISOString();
+  return commit(next);
+}
+
+/** Settle an upcoming slot already reflected in cash without adding another debit. */
+export function markUpcomingBillPaidWithoutExpense(
+  state: LedgerState,
+  paymentId: number | string,
+  slotDate: string,
+  asOf: string,
+): EditResult {
+  if (!validIsoDate(slotDate) || !validIsoDate(asOf)) {
+    return { ok: false, error: "Use valid calendar dates for the bill and the review date." };
+  }
+  const payment = state.payments.find((item) => String(item.id) === String(paymentId));
+  if (!payment) return { ok: false, error: "That bill no longer exists." };
+  const next = clone(state);
+  const occurrence = next.bill_occurrences.find(
+    (item) => String(item.payment_id) === String(paymentId) && occurrenceSlot(item) === slotDate,
+  );
+  if (occurrence?.transaction_id != null) {
+    return { ok: false, error: "That bill already has a recorded payment. Refresh the bill list." };
+  }
+  if (occurrence?.paid) return { ok: true, state };
+  if (occurrence) {
+    occurrence.paid = true;
+  } else {
+    if (slotDate < asOf || !isBillScheduleDate(payment, slotDate)) {
+      return { ok: false, error: "This payment is no longer on the upcoming schedule. Check the bill list." };
+    }
+    appendPaidOccurrence(next, paymentId, slotDate, null);
+  }
+  next.updated_at = new Date().toISOString();
+  return commit(next);
+}
+
+/** Undo a settlement that changed only the bill. Linked expenses are corrected in Money. */
+export function reopenBillWithoutExpense(state: LedgerState, paymentId: number | string, slotDate: string): EditResult {
+  const next = clone(state);
+  const occurrence = next.bill_occurrences.find(
+    (item) => String(item.payment_id) === String(paymentId) && occurrenceSlot(item) === slotDate,
+  );
+  if (!occurrence?.paid || occurrence.transaction_id != null) {
+    return { ok: false, error: "Only a paid bill without a linked expense can reopen here." };
+  }
+  if (occurrence.is_user_modified || occurrence.due_date !== slotDate || occurrence.amount_cents !== undefined) {
+    occurrence.paid = false;
+  } else {
+    next.bill_occurrences = next.bill_occurrences.filter((item) => item !== occurrence);
+  }
   next.updated_at = new Date().toISOString();
   return commit(next);
 }
@@ -285,13 +323,13 @@ export function moveBillOccurrence(
     (item) => String(item.payment_id) === String(paymentId) && occurrenceSlot(item) === slotDate,
   );
   if (occurrence?.paid) return { ok: false, error: "A paid bill occurrence cannot be moved." };
-  if (!occurrence && !isScheduledPaymentDate(payment, slotDate)) {
+  if (!occurrence && !isBillScheduleDate(payment, slotDate)) {
     return { ok: false, error: "This date is no longer on the bill’s schedule. Reopen the bill and try again." };
   }
   const collision = next.bill_occurrences.some(
     (item) => item !== occurrence && String(item.payment_id) === String(paymentId) && item.due_date === newDate,
   );
-  if (collision || (newDate !== slotDate && isScheduledPaymentDate(payment, newDate))) {
+  if (collision || (newDate !== slotDate && isBillScheduleDate(payment, newDate))) {
     return { ok: false, error: "That bill already has an occurrence on the new date." };
   }
   if (occurrence) {
@@ -311,6 +349,45 @@ export function moveBillOccurrence(
       },
     ];
   }
+  next.updated_at = new Date().toISOString();
+  return commit(next);
+}
+
+/** Record a different expected amount for one upcoming slot, preserving its date and ID. */
+export function changeBillOccurrenceAmount(
+  state: LedgerState,
+  paymentId: number | string,
+  slotDate: string,
+  amountCents: number,
+): EditResult {
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+    return { ok: false, error: "Enter a positive payment amount with no more than two decimal places." };
+  }
+  if (!validIsoDate(slotDate)) return { ok: false, error: "Use a valid payment date." };
+  const payment = state.payments.find((row) => String(row.id) === String(paymentId));
+  if (!payment) return { ok: false, error: "That bill no longer exists." };
+  const next = clone(state);
+  const occurrence = next.bill_occurrences.find(
+    (row) => String(row.payment_id) === String(paymentId) && occurrenceSlot(row) === slotDate,
+  );
+  if (occurrence?.paid) return { ok: false, error: "This payment has already been recorded." };
+  if (occurrence) {
+    occurrence.amount_cents = amountCents;
+  } else {
+    if (!isBillScheduleDate(payment, slotDate)) return { ok: false, error: "That date is no longer on this bill’s schedule." };
+    if (next.bill_occurrences.some((row) => String(row.payment_id) === String(paymentId) && row.due_date === slotDate)) {
+      return { ok: false, error: "This bill already has a moved payment on that date." };
+    }
+    next.bill_occurrences.push({
+      id: nextId("occ", next.bill_occurrences),
+      payment_id: paymentId,
+      original_due_date: slotDate,
+      due_date: slotDate,
+      paid: false,
+      amount_cents: amountCents,
+    });
+  }
+  next.version = "2.3";
   next.updated_at = new Date().toISOString();
   return commit(next);
 }
@@ -356,6 +433,7 @@ export function createStarterLedger(input: {
   } | null;
   bill?: { name: string; amountCents: number; dueDay: number } | null;
 }): EditResult {
+  if (!validIsoDate(input.asOf)) return { ok: false, error: "Use a valid opening balance date." };
   if (!Number.isSafeInteger(input.balanceCents)) {
     return { ok: false, error: "Balance must be a whole number of cents." };
   }
@@ -402,6 +480,7 @@ export function createStarterLedger(input: {
       name,
       amount_cents: input.bill.amountCents,
       due_day: input.bill.dueDay,
+      due_date: firstMonthlyBillDate(input.asOf, input.bill.dueDay),
       recurrence: "Monthly",
       is_auto_withdraw: false,
     });
@@ -444,6 +523,64 @@ export function recordCashflow(
     },
   ];
   return commit(next);
+}
+
+export interface PaydayReceiptInput {
+  incomeId: number | string;
+  /** The selected occurrence and ledger revision when the receipt form opened. */
+  scheduledDate: string;
+  expectedUpdatedAt: string;
+  /** The date and amount actually received, independent of the schedule. */
+  date: string;
+  amountCents: number;
+  description?: string;
+}
+
+/** Consume an explicitly selected payday and post one Income in the same ledger edit. */
+export function recordPaydayReceipt(state: LedgerState, input: PaydayReceiptInput): EditResult {
+  if (!validIsoDate(input.date) || !validIsoDate(input.scheduledDate)) {
+    return { ok: false, error: "Use valid calendar dates for the payday and the receipt." };
+  }
+  // Snapshots have no income occurrence or transaction link. Recheck the form's
+  // revision and the source's schedule; the save path compares the durable ledger.
+  if (input.expectedUpdatedAt !== state.updated_at) {
+    return { ok: false, error: "The ledger changed. Reopen the payday receipt and try again." };
+  }
+  const incomeKey = stableRowId(input.incomeId);
+  const income = incomeKey === null
+    ? undefined
+    : state.incomes.find((row) => stableRowId(row.id) === incomeKey);
+  if (!income) return { ok: false, error: "That income schedule no longer exists." };
+  if (nextIncomeDate(income, input.scheduledDate) !== input.scheduledDate) {
+    return { ok: false, error: "That payday is no longer on this income schedule. Reopen it and try again." };
+  }
+
+  let incomes: IncomeItem[];
+  if (income.frequency === "One-time") {
+    incomes = state.incomes.filter((row) => row !== income);
+  } else {
+    const nextPayday = nextIncomeDate(income, addDaysIso(input.scheduledDate, 1));
+    if (!validIsoDate(nextPayday) || nextPayday <= input.scheduledDate) {
+      return { ok: false, error: "The next payday is outside the supported date range." };
+    }
+    // Advance from the scheduled slot (never the deposit date). Calculate the
+    // next date with the old anchor before updating last_payday: after a clamped
+    // month the next full-length date continues the anchor in both adapters.
+    incomes = state.incomes.map((row) => {
+      if (row !== income) return row;
+      const advanced = { ...row, last_payday: input.scheduledDate, next_payday: nextPayday };
+      if (advanced.expected_amount != null) advanced.expected_amount = null;
+      return advanced;
+    });
+  }
+
+  return recordCashflow({ ...state, incomes }, {
+    kind: "Income",
+    date: input.date,
+    amountCents: input.amountCents,
+    category: "Income",
+    description: input.description?.trim() || `Paycheck: ${income.name}`,
+  });
 }
 
 /** Positive whole-cent fields the Money editor collects for one recorded row. */
@@ -605,25 +742,24 @@ export function reconcileBalance(state: LedgerState, balanceCents: number, date:
   return commit(next);
 }
 
-export function addBill(
-  state: LedgerState,
-  bill: {
-    name: string;
-    amountCents: number;
-    recurrence: PaymentItem["recurrence"];
-    dueDay?: number | null;
-    dueDate?: string | null;
-    autoWithdraw: boolean;
-  }
-): EditResult {
+export interface BillInput {
+  name: string;
+  amountCents: number;
+  recurrence: PaymentItem["recurrence"];
+  dueDay?: number | null;
+  dueDate?: string | null;
+  asOf?: string;
+  autoWithdraw: boolean;
+  intervalDays?: number;
+}
+
+function billDetails(bill: BillInput): { ok: true; payment: PaymentItem } | { ok: false; error: string } {
   const name = bill.name.trim();
   if (!name) return { ok: false, error: "Enter a name for the bill." };
   if (!Number.isSafeInteger(bill.amountCents) || bill.amountCents <= 0) {
     return { ok: false, error: "Enter a bill amount greater than zero." };
   }
-  const next = clone(state);
   const row: PaymentItem = {
-    id: nextId("pmt", next.payments),
     name,
     amount_cents: bill.amountCents,
     recurrence: bill.recurrence,
@@ -634,17 +770,98 @@ export function addBill(
       return { ok: false, error: "A monthly bill needs a due day from 1 to 31." };
     }
     row.due_day = bill.dueDay;
-  } else if (!bill.dueDate) {
-    return { ok: false, error: "Enter the next date for this bill." };
+    if (bill.asOf !== undefined) {
+      if (!validIsoDate(bill.asOf)) return { ok: false, error: "Use a valid date to start the bill schedule." };
+      row.due_date = firstMonthlyBillDate(bill.asOf, bill.dueDay!);
+    }
+  } else if (!bill.dueDate || !validIsoDate(bill.dueDate)) {
+    return { ok: false, error: "Enter a valid next date for this bill." };
   } else {
     row.due_date = bill.dueDate;
+    if (bill.recurrence === "Custom") {
+      if (!Number.isInteger(bill.intervalDays) || bill.intervalDays! < 1 || bill.intervalDays! > 730) {
+        return { ok: false, error: "Enter a whole number of days from 1 to 730." };
+      }
+      row.interval_days = bill.intervalDays;
+    }
+    if (bill.recurrence === "Semi-monthly") {
+      row.due_day = bill.dueDay === 15 ? 15 : 1;
+      row.due_date = billScheduleDates(row, bill.dueDate, addDaysIso(bill.dueDate, 31)).next().value ?? bill.dueDate;
+    }
   }
-  next.payments = [...next.payments, row];
+  return { ok: true, payment: row };
+}
+
+export function addBill(state: LedgerState, bill: BillInput): EditResult {
+  const details = billDetails(bill);
+  if (!details.ok) return details;
+  const next = clone(state);
+  if (billFrequencies.some(({ value, snapshot23 }) => value === bill.recurrence && snapshot23)) next.version = "2.3";
+  next.payments = [...next.payments, { ...details.payment, id: nextId("pmt", next.payments) }];
   next.updated_at = new Date().toISOString();
   return commit(next);
 }
 
+/** Correct a bill by stable ID without changing its saved payments or cash. */
+export function editBill(state: LedgerState, id: number | string, bill: BillInput): EditResult {
+  const current = state.payments.find((payment) => String(payment.id) === String(id));
+  if (!current) return { ok: false, error: "That bill no longer exists." };
+  const details = billDetails(bill);
+  if (!details.ok) return details;
+  const payment = { ...details.payment, id: current.id };
+  const history = state.bill_occurrences.filter((row) => String(row.payment_id) === String(id));
+  const amountChanged = payment.amount_cents !== current.amount_cents;
+  const scheduleChanged = payment.recurrence !== current.recurrence
+    || payment.interval_days !== current.interval_days
+    || ((payment.recurrence === "Monthly" || payment.recurrence === "Semi-monthly") && payment.due_day !== current.due_day)
+    || (payment.recurrence !== "Monthly" && payment.due_date !== current.due_date);
+  if (history.length > 0 && (scheduleChanged || amountChanged) && bill.asOf
+    && unresolvedPastBillSlots(state, bill.asOf).some((slot) => slot.payment === current)) {
+    return { ok: false, error: "Review the bill’s past-due payment before changing its amount or schedule." };
+  }
+  const bill_occurrences = amountChanged && history.length > 0
+    ? state.bill_occurrences.map((row) => history.includes(row) && row.amount_cents === undefined
+      ? { ...row, amount_cents: current.amount_cents }
+      : row)
+    : state.bill_occurrences;
+  const updated = { ...state, bill_occurrences, updated_at: new Date().toISOString() };
+  const usesNewSchedule = billFrequencies.some(({ value, snapshot23 }) => value === bill.recurrence && snapshot23);
+  if (bill_occurrences !== state.bill_occurrences || usesNewSchedule) updated.version = "2.3";
+  if (!scheduleChanged) {
+    // Renaming a legacy or anchored monthly bill must not reset its first date.
+    return commit({
+      ...updated,
+      payments: state.payments.map((row) => row === current ? {
+        ...current,
+        name: payment.name,
+        amount_cents: payment.amount_cents,
+        is_auto_withdraw: payment.is_auto_withdraw,
+      } : row),
+    });
+  }
+  const linkedDebt = state.liabilities.some((row) => row.linked_payment_id != null && String(row.linked_payment_id) === String(id));
+  if (linkedDebt && payment.recurrence !== "Monthly" && payment.recurrence !== "One-time") {
+    return { ok: false, error: "This bill pays a debt in Plan. Its schedule must stay monthly or one-time while it is linked." };
+  }
+  if (current.recurrence === "Monthly" && payment.recurrence === "Monthly" && payment.due_date && payment.due_day) {
+    const latestPaidSlot = history.filter((row) => row.paid).map(occurrenceSlot).sort().at(-1);
+    if (latestPaidSlot && latestPaidSlot.slice(0, 7) >= payment.due_date.slice(0, 7)) {
+      payment.due_date = addMonthsClamped(latestPaidSlot, 1, payment.due_day);
+    }
+  }
+  if (history.some((row) => !row.paid || !payment.due_date || occurrenceSlot(row) >= payment.due_date)) {
+    return { ok: false, error: "The new schedule must start after saved payment dates. Resolve any moved payments first." };
+  }
+  return commit({
+    ...updated,
+    payments: state.payments.map((row) => row === current ? payment : row),
+  });
+}
+
 export function removePayment(state: LedgerState, id: number | string): EditResult {
+  if (state.bill_occurrences.some((row) => String(row.payment_id) === String(id) && row.paid)) {
+    return { ok: false, error: "This bill has payment history. Removing it would erase its payment links." };
+  }
   const next = clone(state);
   next.payments = next.payments.filter((payment) => String(payment.id) !== String(id));
   for (const debt of next.liabilities ?? []) {
@@ -659,34 +876,59 @@ export function removePayment(state: LedgerState, id: number | string): EditResu
   return commit(next);
 }
 
-export function addIncomeSchedule(
-  state: LedgerState,
-  income: {
-    name: string;
-    amountCents: number;
-    frequency: IncomeItem["frequency"];
-    nextPayday: string;
-  }
-): EditResult {
+interface IncomeScheduleInput {
+  name: string;
+  amountCents: number;
+  frequency: IncomeItem["frequency"];
+  nextPayday: string;
+  expectedAmountCents?: number | null;
+}
+
+function incomeDetails(income: IncomeScheduleInput): { ok: true; income: IncomeItem } | { ok: false; error: string } {
   const name = income.name.trim();
   if (!name) return { ok: false, error: "Enter a name for this income." };
   if (!Number.isSafeInteger(income.amountCents) || income.amountCents <= 0) {
     return { ok: false, error: "Enter a take-home amount greater than zero." };
   }
-  const next = clone(state);
-  next.incomes = [
-    ...next.incomes,
-    {
-      id: nextId("inc", next.incomes),
+  if (income.expectedAmountCents != null && (!Number.isSafeInteger(income.expectedAmountCents) || income.expectedAmountCents <= 0)) {
+    return { ok: false, error: "Enter a positive estimate in dollars and cents or leave it blank." };
+  }
+  return {
+    ok: true,
+    income: {
       name,
       amount_cents: income.amountCents,
       frequency: income.frequency,
       last_payday: income.nextPayday,
       next_payday: income.nextPayday,
+      ...(income.expectedAmountCents === undefined ? {} : { expected_amount: income.expectedAmountCents }),
     },
-  ];
+  };
+}
+
+export function addIncomeSchedule(state: LedgerState, input: IncomeScheduleInput): EditResult {
+  const details = incomeDetails(input);
+  if (!details.ok) return details;
+  const next = clone(state);
+  next.incomes.push({ ...details.income, id: nextId("inc", next.incomes) });
   next.updated_at = new Date().toISOString();
   return commit(next);
+}
+
+/** Update an expectation without adding, deleting, or changing a posted receipt. */
+export function editIncomeSchedule(state: LedgerState, id: IncomeItem["id"], input: IncomeScheduleInput): EditResult {
+  if (id == null) return { ok: false, error: "Choose a paycheck to edit." };
+  const current = state.incomes.find((row) => String(row.id) === String(id));
+  if (!current) return { ok: false, error: "That paycheck no longer exists." };
+  const details = incomeDetails(input);
+  if (!details.ok) return details;
+  const scheduleChanged = current.frequency !== input.frequency || current.next_payday !== input.nextPayday;
+  const income = { ...current, ...details.income, last_payday: scheduleChanged ? input.nextPayday : current.last_payday };
+  return commit({
+    ...state,
+    incomes: state.incomes.map((row) => row === current ? income : row),
+    updated_at: new Date().toISOString(),
+  });
 }
 
 export function removeIncome(state: LedgerState, id: number | string): EditResult {
@@ -728,7 +970,7 @@ export function addInstallmentDebt(
       ...(debt.linkedPaymentId === undefined ? {} : { linked_payment_id: debt.linkedPaymentId }),
     },
   ];
-  if (debt.linkedPaymentId !== undefined) next.version = "2.2";
+  if (debt.linkedPaymentId !== undefined && next.version !== "2.3") next.version = "2.2";
   next.updated_at = new Date().toISOString();
   return commit(next);
 }
@@ -743,6 +985,23 @@ export function updateLiabilityBalance(state: LedgerState, id: string, balanceCe
   debt.balance_cents = balanceCents;
   next.updated_at = new Date().toISOString();
   return commit(next);
+}
+
+/** Change the required fixed payment or the floor of a percentage-based minimum. */
+export function updateLiabilityMinimum(state: LedgerState, id: string, amountCents: number): EditResult {
+  if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
+    return { ok: false, error: "Enter the required amount in dollars and cents. Zero is allowed." };
+  }
+  const debt = state.liabilities.find((row) => row.id === id);
+  if (!debt) return { ok: false, error: "That debt no longer exists." };
+  const terms = debt.kind === "revolving"
+    ? { min_payment_floor_cents: amountCents }
+    : { min_payment_cents: amountCents };
+  return commit({
+    ...state,
+    liabilities: state.liabilities.map((row) => row.id === id ? { ...row, ...terms } : row),
+    updated_at: new Date().toISOString(),
+  });
 }
 
 export function removeLiability(state: LedgerState, id: string): EditResult {
