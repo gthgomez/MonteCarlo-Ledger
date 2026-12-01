@@ -25,6 +25,13 @@ module.exports = {
         "warning-soft": "var(--warning-soft)",
         "positive-soft": "var(--positive-soft)",
         "accent-soft": "var(--accent-soft)",
+        "mg-cyan": "var(--mg-cyan)",
+        "mg-violet": "var(--mg-violet)",
+      },
+      borderRadius: {
+        hero: "var(--mg-radius)",
+        panel: "var(--mg-radius-panel)",
+        control: "var(--mg-radius-inner)",
       },
       boxShadow: {
         card: "var(--shadow)",

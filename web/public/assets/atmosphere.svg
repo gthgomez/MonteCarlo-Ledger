@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 864" preserveAspectRatio="xMidYMid slice">
+<defs>
+ <radialGradient id="mg-atmo-blue"><stop stop-color="#1960c7" stop-opacity=".50"/><stop offset="1" stop-color="#07142e" stop-opacity="0"/></radialGradient>
+ <radialGradient id="mg-atmo-violet"><stop stop-color="#9852ff" stop-opacity=".72"/><stop offset="1" stop-color="#9852ff" stop-opacity="0"/></radialGradient>
+ <radialGradient id="mg-atmo-aqua"><stop stop-color="#00d9ff" stop-opacity=".58"/><stop offset="1" stop-color="#00d9ff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="mg-atmo-wave" x1="0" y1="0" x2="1" y2=".8"><stop stop-color="#204982" stop-opacity=".9"/><stop offset=".5" stop-color="#18386b" stop-opacity=".6"/><stop offset="1" stop-color="#00bedc" stop-opacity=".38"/></linearGradient>
+ <linearGradient id="mg-atmo-edge"><stop stop-color="#4ddfff" stop-opacity=".92"/><stop offset=".3" stop-color="#a07eff" stop-opacity=".68"/><stop offset=".6" stop-color="#35d5ff" stop-opacity=".9"/><stop offset="1" stop-color="#35d5ff" stop-opacity=".10"/></linearGradient>
+ <linearGradient id="mg-atmo-orb" x2=".9" y2="1"><stop stop-color="#15346d" stop-opacity=".75"/><stop offset="1" stop-color="#061529" stop-opacity="0"/></linearGradient>
+ <filter id="mg-atmo-blur"><feGaussianBlur stdDeviation="12"/></filter>
+</defs>
+<rect width="1536" height="864" fill="#091a36"/>
+<ellipse cx="530" cy="103" rx="490" ry="430" fill="url(#mg-atmo-blue)"/>
+<ellipse cx="1275" cy="90" rx="260" ry="125" fill="url(#mg-atmo-violet)"/>
+<ellipse cx="960" cy="760" rx="960" ry="480" fill="url(#mg-atmo-aqua)" opacity=".46"/>
+<path d="M997 183 Q1268 -18 1536 164 L1536 425 L997 425Z" fill="url(#mg-atmo-orb)"/>
+<path d="M997 183 Q1268 -18 1536 164" fill="none" stroke="#b280ff" stroke-width="8" opacity=".85" filter="url(#mg-atmo-blur)"/>
+<path d="M997 183 Q1268 -18 1536 164" fill="none" stroke="#b998ff" stroke-width="1.6" opacity=".88"/>
+<path d="M-70 694 C130 690 212 837 459 868 C706 798 814 835 1002 887 C1188 828 1280 778 1600 746 V940 H-70Z" fill="url(#mg-atmo-wave)"/>
+<path d="M-70 694 C130 690 212 837 459 868 C706 798 814 835 1002 887 C1188 828 1280 778 1600 746" fill="none" stroke="url(#mg-atmo-edge)" stroke-width="9" filter="url(#mg-atmo-blur)"/>
+<path d="M-70 694 C130 690 212 837 459 868 C706 798 814 835 1002 887 C1188 828 1280 778 1600 746" fill="none" stroke="url(#mg-atmo-edge)" stroke-width="1.8"/>
+</svg>
