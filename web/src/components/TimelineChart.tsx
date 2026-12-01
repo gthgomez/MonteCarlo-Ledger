@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { addDaysIso, daysBetween, formatDateLabel } from "@/lib/dates";
 import { formatMoney } from "@/lib/money-format";
 
@@ -24,9 +24,7 @@ interface TimelineChartProps {
 
 type ChartRange = "full" | "30";
 
-const WIDTH = 690;
-const PAD_LEFT = 68;
-const PAD_RIGHT = 16;
+const DEFAULT_WIDTH = 690;
 const PAD_TOP = 26;
 const PAD_BOTTOM = 24;
 
@@ -82,10 +80,29 @@ export function TimelineChart({
 }: TimelineChartProps) {
   const [active, setActive] = useState(0);
   const [range, setRange] = useState<ChartRange>("full");
+  const [containerWidth, setContainerWidth] = useState(0);
+  const sliderRef = useRef<HTMLDivElement>(null);
   const helpId = useId();
   const uid = useId().replace(/:/g, "");
   const areaGradId = `mc-tl-area-${uid}`;
   const glowFilterId = `mc-tl-glow-${uid}`;
+
+  useEffect(() => {
+    const el = sliderRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) setContainerWidth(next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w && w > 0) setContainerWidth(Math.round(w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [events.length]);
 
   const allPoints = useMemo<TimelinePoint[]>(
     () => [
@@ -120,18 +137,22 @@ export function TimelineChart({
   const effectiveActive = Math.min(active, points.length - 1);
   const selected = points[effectiveActive];
 
+  const viewW = containerWidth > 0 ? Math.max(240, containerWidth) : DEFAULT_WIDTH;
+  const isNarrow = viewW < 480;
+  const padLeft = isNarrow ? 50 : 68;
+  const padRight = isNarrow ? 12 : 16;
   const minRaw = Math.min(0, ...points.map((point) => point.balance_after_cents));
   const maxRaw = Math.max(...points.map((point) => point.balance_after_cents));
-  const HEIGHT = compact ? 138 : 196;
+  const HEIGHT = compact ? (isNarrow ? 148 : 138) : (isNarrow ? 204 : 196);
   const axis = niceAxisBounds(minRaw, maxRaw);
   const balanceRange = axis.max - axis.min || 1;
-  const chartW = WIDTH - PAD_LEFT - PAD_RIGHT;
+  const chartW = Math.max(120, viewW - padLeft - padRight);
   const chartH = HEIGHT - PAD_TOP - PAD_BOTTOM;
   const baselineY = PAD_TOP + chartH;
 
   const xAt = (iso: string) => {
     const offset = Math.max(0, Math.min(viewDays, daysBetween(asOf, iso)));
-    return PAD_LEFT + (offset / viewDays) * chartW;
+    return padLeft + (offset / Math.max(1, viewDays)) * chartW;
   };
   const yAt = (balance: number) => PAD_TOP + chartH - ((balance - axis.min) / balanceRange) * chartH;
 
@@ -144,16 +165,28 @@ export function TimelineChart({
       return `L ${x} ${yAt(previous.balance_after_cents)} L ${x} ${yAt(point.balance_after_cents)}`;
     })
     .join(" ")
-    .concat(` L ${PAD_LEFT + chartW} ${yAt(points[points.length - 1].balance_after_cents)}`);
+    .concat(` L ${padLeft + chartW} ${yAt(points[points.length - 1].balance_after_cents)}`);
 
-  const areaPath = `${stepPath} L ${PAD_LEFT + chartW} ${baselineY} L ${PAD_LEFT} ${baselineY} Z`;
+  const areaPath = `${stepPath} L ${padLeft + chartW} ${baselineY} L ${padLeft} ${baselineY} Z`;
 
   const zeroY = yAt(0);
   const zeroVisible = zeroY >= PAD_TOP && zeroY <= baselineY && axis.min < 0;
   const activeX = xAt(selected.date);
   const activeY = yAt(selected.balance_after_cents);
   const endY = yAt(points[points.length - 1].balance_after_cents);
-  const endX = PAD_LEFT + chartW;
+  const endX = padLeft + chartW;
+
+  // Keep only vertically separated Y labels and draw one formatted label per tick.
+  const visibleYTickSet = new Set<number>();
+  let lastLabeledY = Number.POSITIVE_INFINITY;
+  const minYGap = isNarrow ? 22 : 18;
+  for (const val of axis.ticks) {
+    const y = yAt(val);
+    if (Math.abs(lastLabeledY - y) >= minYGap) {
+      visibleYTickSet.add(val);
+      lastLabeledY = y;
+    }
+  }
 
   // Pick a notable highlight callout (e.g., lowest outflow event) when Today is selected
   let highlightIndex = -1;
@@ -171,19 +204,40 @@ export function TimelineChart({
   const calloutX = calloutPoint ? xAt(calloutPoint.date) : 0;
   const calloutY = calloutPoint ? yAt(calloutPoint.balance_after_cents) : 0;
   const showHighlightCallout =
-    calloutPoint !== null && Math.abs(calloutX - PAD_LEFT) > 95 && Math.abs(endX - calloutX) > 45;
+    calloutPoint !== null && Math.abs(calloutX - padLeft) > 95 && Math.abs(endX - calloutX) > 45;
+  const calloutAmountText = calloutPoint ? formatMoney(calloutPoint.amount_cents) : "";
+  const calloutTitle = calloutPoint ? `${calloutAmountText} ${calloutPoint.name.slice(0, 10)}` : "";
+  const calloutW = Math.max(116, Math.round(calloutTitle.length * 6.5 + 18));
+  const calloutBoxX = Math.min(endX - calloutW, Math.max(padLeft + 28, calloutX - calloutW / 2));
+  const calloutCenterX = calloutBoxX + calloutW / 2;
 
-  // Evenly distributed date ticks along bottom axis
-  const tickCount = 6;
-  const dateTicks = Array.from({ length: tickCount }, (_, i) => {
-    const dayOffset = Math.round(((viewDays - 1) * i) / (tickCount - 1));
+  // Distinct, collision-free date ticks along bottom axis (handles 1-day and narrow charts cleanly).
+  const targetTickCount = isNarrow ? 4 : 6;
+  const distinctDayCount = Math.max(1, viewDays);
+  const candidateTickCount = Math.min(targetTickCount, distinctDayCount);
+  const rawDateTicks: { iso: string; dayOffset: number; label: string; x: number }[] = [];
+  const seenOffsets = new Set<number>();
+  for (let i = 0; i < candidateTickCount; i += 1) {
+    const dayOffset =
+      candidateTickCount === 1
+        ? 0
+        : Math.round(((viewDays - 1) * i) / (candidateTickCount - 1));
+    if (seenOffsets.has(dayOffset)) continue;
+    seenOffsets.add(dayOffset);
     const iso = addDaysIso(asOf, dayOffset);
-    return {
+    rawDateTicks.push({
       iso,
+      dayOffset,
       label: shortDate(iso),
-      x: PAD_LEFT + (dayOffset / Math.max(1, viewDays)) * chartW,
-      major: i === 0 || i === 2 || i === 4 || i === tickCount - 1,
-    };
+      x: padLeft + (dayOffset / Math.max(1, viewDays)) * chartW,
+    });
+  }
+  const minDateGapPx = 54;
+  const dateTicks = rawDateTicks.filter((tick, idx) => {
+    if (idx === 0 || idx === rawDateTicks.length - 1) return true;
+    const prev = rawDateTicks[idx - 1];
+    const last = rawDateTicks[rawDateTicks.length - 1];
+    return tick.x - prev.x >= minDateGapPx && last.x - tick.x >= minDateGapPx;
   });
 
   const selectedDescription = `${selected.name} on ${formatDateLabel(selected.date)}${
@@ -196,7 +250,7 @@ export function TimelineChart({
   function selectFromPointer(event: React.PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const svgX = ((event.clientX - rect.left) / rect.width) * WIDTH;
+    const svgX = ((event.clientX - rect.left) / rect.width) * viewW;
     let nearest = 0;
     let nearestDistance = Number.POSITIVE_INFINITY;
     points.forEach((point, index) => {
@@ -280,6 +334,7 @@ export function TimelineChart({
       </div>
 
       <div
+        ref={sliderRef}
         role="slider"
         tabIndex={0}
         aria-label="Inspect the exact schedule by scheduled event"
@@ -292,7 +347,7 @@ export function TimelineChart({
         className="rounded-control"
       >
         <svg
-          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          viewBox={`0 0 ${viewW} ${HEIGHT}`}
           aria-hidden="true"
           className="h-auto w-full select-none"
           onPointerDown={selectFromPointer}
@@ -312,39 +367,28 @@ export function TimelineChart({
             </filter>
           </defs>
 
-          {/* Horizontal gridlines + Y labels */}
-          {axis.ticks.map((tickVal, idx) => {
+          {/* Horizontal gridlines + Y labels (strictly 1 label per separated tick) */}
+          {axis.ticks.map((tickVal) => {
             const y = yAt(tickVal);
             return (
               <g key={tickVal}>
                 <line
-                  x1={PAD_LEFT}
+                  x1={padLeft}
                   y1={y}
                   x2={endX}
                   y2={y}
                   stroke="var(--mg-chart-grid)"
                   strokeWidth="0.8"
                 />
-                <text
-                  x={PAD_LEFT - 10}
-                  y={y + 4}
-                  textAnchor="end"
-                  fill="var(--mg-chart-label)"
-                  fontSize="11.5"
-                  className={idx % 2 === 0 ? undefined : "hidden sm:inline"}
-                >
-                  {formatAxisDollar(tickVal)}
-                </text>
-                {idx % 2 === 0 && (
+                {visibleYTickSet.has(tickVal) && (
                   <text
-                    x={PAD_LEFT - 8}
+                    x={padLeft - 8}
                     y={y + 4}
                     textAnchor="end"
                     fill="var(--mg-chart-label)"
-                    fontSize="13"
-                    className="sm:hidden"
+                    fontSize="11.5"
                   >
-                    {formatAxisDollar(tickVal, true)}
+                    {formatAxisDollar(tickVal, isNarrow)}
                   </text>
                 )}
               </g>
@@ -354,7 +398,7 @@ export function TimelineChart({
           {zeroVisible && (
             <>
               <line
-                x1={PAD_LEFT}
+                x1={padLeft}
                 y1={zeroY}
                 x2={endX}
                 y2={zeroY}
@@ -362,7 +406,7 @@ export function TimelineChart({
                 strokeDasharray="5 4"
                 strokeWidth="1"
               />
-              <text x={PAD_LEFT + 6} y={zeroY - 5} fill="var(--danger)" fontSize="11">
+              <text x={endX - 6} y={zeroY - 5} textAnchor="end" fill="var(--danger)" fontSize="11">
                 Zero
               </text>
             </>
@@ -384,29 +428,31 @@ export function TimelineChart({
 
           {/* Today marker stem + pill */}
           <line
-            x1={PAD_LEFT}
+            x1={padLeft}
             y1={22}
-            x2={PAD_LEFT}
+            x2={padLeft}
             y2={baselineY}
             stroke="var(--mg-violet)"
             strokeOpacity="0.65"
             strokeWidth="1"
             strokeDasharray="3 3"
           />
-          <g className="hidden sm:inline">
-            <rect
-              x={PAD_LEFT - 18}
-              y={1}
-              width="48"
-              height="19"
-              rx="6"
-              fill="var(--mg-chart-callout-bg)"
-              stroke="var(--mg-chart-callout-stroke)"
-            />
-            <text x={PAD_LEFT + 6} y={14} textAnchor="middle" fill="var(--mg-chart-callout-ink)" fontSize="11" fontWeight="600">
-              Today
-            </text>
-          </g>
+          {!isNarrow && (
+            <g>
+              <rect
+                x={padLeft - 18}
+                y={1}
+                width="48"
+                height="19"
+                rx="6"
+                fill="var(--mg-chart-callout-bg)"
+                stroke="var(--mg-chart-callout-stroke)"
+              />
+              <text x={padLeft + 6} y={14} textAnchor="middle" fill="var(--mg-chart-callout-ink)" fontSize="11" fontWeight="600">
+                Today
+              </text>
+            </g>
+          )}
 
           {/* Highlight / inspected event callout pill */}
           {showHighlightCallout && calloutPoint && (
@@ -421,37 +467,38 @@ export function TimelineChart({
                 strokeWidth="1"
                 strokeDasharray="3 3"
               />
-              <g className="hidden sm:inline">
-                <rect
-                  x={Math.min(endX - 116, Math.max(PAD_LEFT + 34, calloutX - 58))}
-                  y={Math.max(4, calloutY - 62)}
-                  width="116"
-                  height="36"
-                  rx="7"
-                  fill="var(--mg-chart-callout-bg)"
-                  stroke="var(--mg-chart-callout-stroke)"
-                />
-                <text
-                  x={Math.min(endX - 58, Math.max(PAD_LEFT + 92, calloutX))}
-                  y={Math.max(19, calloutY - 47)}
-                  textAnchor="middle"
-                  fill="var(--mg-chart-callout-ink)"
-                  fontSize="11"
-                  fontWeight="600"
-                >
-                  {formatAxisDollar(calloutPoint.amount_cents)}{" "}
-                  {calloutPoint.name.slice(0, 10)}
-                </text>
-                <text
-                  x={Math.min(endX - 58, Math.max(PAD_LEFT + 92, calloutX))}
-                  y={Math.max(33, calloutY - 33)}
-                  textAnchor="middle"
-                  fill="var(--mg-chart-callout-ink)"
-                  fontSize="10.5"
-                >
-                  {shortDate(calloutPoint.date)}
-                </text>
-              </g>
+              {!isNarrow && (
+                <g>
+                  <rect
+                    x={calloutBoxX}
+                    y={Math.max(4, calloutY - 62)}
+                    width={calloutW}
+                    height="36"
+                    rx="7"
+                    fill="var(--mg-chart-callout-bg)"
+                    stroke="var(--mg-chart-callout-stroke)"
+                  />
+                  <text
+                    x={calloutCenterX}
+                    y={Math.max(19, calloutY - 47)}
+                    textAnchor="middle"
+                    fill="var(--mg-chart-callout-ink)"
+                    fontSize="11"
+                    fontWeight="600"
+                  >
+                    {calloutTitle}
+                  </text>
+                  <text
+                    x={calloutCenterX}
+                    y={Math.max(33, calloutY - 33)}
+                    textAnchor="middle"
+                    fill="var(--mg-chart-callout-ink)"
+                    fontSize="10.5"
+                  >
+                    {shortDate(calloutPoint.date)}
+                  </text>
+                </g>
+              )}
               <circle cx={calloutX} cy={calloutY} r="4.2" fill="var(--mg-violet)" stroke="#eddaff" strokeWidth="1.2" />
             </g>
           )}
@@ -504,19 +551,24 @@ export function TimelineChart({
           <circle cx={endX} cy={endY} r="4.4" fill="var(--mg-chart-glow)" />
 
           {/* Bottom date ticks */}
-          {dateTicks.map((tick, idx) => (
-            <text
-              key={`${tick.iso}-${idx}`}
-              x={idx === tickCount - 1 ? Math.min(tick.x, WIDTH - 26) : tick.x}
-              y={HEIGHT - 6}
-              textAnchor={idx === tickCount - 1 ? "end" : "middle"}
-              fill="var(--mg-chart-label)"
-              fontSize="11.5"
-              className={tick.major ? undefined : "hidden sm:inline"}
-            >
-              {tick.label}
-            </text>
-          ))}
+          {dateTicks.map((tick, idx) => {
+            const isFirst = idx === 0;
+            const isLast = idx === dateTicks.length - 1;
+            const anchor = dateTicks.length === 1 || isFirst ? "start" : isLast ? "end" : "middle";
+            const x = isLast && !isFirst ? Math.min(tick.x, viewW - padRight) : tick.x;
+            return (
+              <text
+                key={tick.iso}
+                x={x}
+                y={HEIGHT - 6}
+                textAnchor={anchor}
+                fill="var(--mg-chart-label)"
+                fontSize="11.5"
+              >
+                {tick.label}
+              </text>
+            );
+          })}
         </svg>
       </div>
 
