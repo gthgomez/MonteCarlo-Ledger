@@ -30,6 +30,16 @@ export function daysBetween(fromIso: string, toIso: string): number {
   return Math.round((to - from) / 86_400_000);
 }
 
+/** Clamp each target month independently so February never resets the anchor. */
+export function addMonthsClamped(iso: string, months: number, anchorDay = Number(iso.slice(-2))): string {
+  const [year, month] = iso.split("-").map(Number);
+  const monthIndex = month - 1 + months;
+  const targetYear = year + Math.floor(monthIndex / 12);
+  const targetMonth = (monthIndex % 12) + 1;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+  return `${targetYear}-${String(targetMonth).padStart(2, "0")}-${String(Math.min(anchorDay, lastDay)).padStart(2, "0")}`;
+}
+
 export function formatDateLabel(iso: string): string {
   if (!isIsoDate(iso)) return iso;
   const [y, m, d] = iso.split("-").map(Number);

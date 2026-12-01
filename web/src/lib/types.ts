@@ -8,14 +8,19 @@ export interface IncomeItem {
   expected_amount?: number | null;
 }
 
+export type PaymentRecurrence =
+  | "Monthly" | "One-time" | "Weekly" | "Bi-weekly"
+  | "Semi-monthly" | "Bi-monthly" | "Quarterly" | "Semiannual" | "Annual" | "Custom";
+
 export interface PaymentItem {
   id?: number | string;
   name: string;
   amount_cents: number;
   due_day?: number | null;
-  recurrence: "Monthly" | "One-time" | "Weekly" | "Bi-weekly";
+  recurrence: PaymentRecurrence;
   due_date?: string | null;
   is_auto_withdraw?: boolean;
+  interval_days?: number;
 }
 
 export interface TransactionItem {
@@ -36,6 +41,8 @@ export interface BillOccurrenceItem {
   /** Scheduled slot retained when the user moves a bill. */
   original_due_date?: string | null;
   is_user_modified?: boolean;
+  /** The amount owed on this slot when it differs from the current bill amount. */
+  amount_cents?: number;
 }
 
 export interface LiabilityItem {
@@ -55,7 +62,7 @@ export interface LiabilityItem {
 }
 
 export interface LedgerState {
-  version: "2.0" | "2.1" | "2.2";
+  version: "2.0" | "2.1" | "2.2" | "2.3";
   updated_at: string;
   current_balance_cents: number;
   incomes: IncomeItem[];

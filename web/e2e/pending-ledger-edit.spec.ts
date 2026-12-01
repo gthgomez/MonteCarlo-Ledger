@@ -94,8 +94,11 @@ test.describe("ordinary ledger edit draft safety", () => {
       await expect(page.getByRole("button", { name: "Record this" })).toBeDisabled();
       await expect(page.getByRole("button", { name: "Plan", exact: true })).toBeDisabled();
       await expect(page.getByRole("button", { name: /Cloud Vault/ })).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Use sample" })).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Export", exact: true })).toBeEnabled();
+      await page.getByRole("button", { name: "Search and commands", exact: true }).click();
+      const commands = page.getByRole("dialog", { name: "Search and commands" });
+      await expect(commands.getByRole("button", { name: /^Use sample/ })).toBeDisabled();
+      await expect(commands.getByRole("button", { name: /^Export/ })).toBeEnabled();
+      await commands.getByRole("button", { name: "Close commands" }).click();
       expect(await storedRaw(page)).toBe(originalRaw);
 
       // The native handler is registered while the write is actually outstanding.
@@ -1098,4 +1101,44 @@ test.describe("ordinary ledger edit draft safety", () => {
     expect(navigationPrompt).toBeNull();
     expect(await storedRaw(page)).toBe(paidRaw);
   });
+});
+
+test("a writer with a delayed cross-tab storage read cannot replace a confirmed change", async ({ page, context }) => {
+  await seedSyntheticLedger(page);
+  await openMoney(page);
+  const before = await storedRaw(page);
+  await page.getByRole("textbox", { name: "Amount ($)", exact: true }).fill("70");
+  await page.getByLabel("Note", { exact: true }).fill("Stale attempt");
+  const sibling = await context.newPage();
+  await sibling.goto("/");
+  await openMoney(sibling);
+  await sibling.getByRole("textbox", { name: "Amount ($)", exact: true }).fill("20");
+  await sibling.getByLabel("Note", { exact: true }).fill("First save");
+
+  await holdLedgerLock(page);
+  try {
+    await sibling.getByRole("button", { name: "Record this" }).click();
+    await expect.poll(() => queuedWrites(page)).toBe(1);
+    // Chromium can return a renderer's older localStorage value even after the
+    // other renderer releases its Web Lock. Hold that view until after the check.
+    await page.evaluate(({ key, before }) => {
+      const original = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (name) {
+        return this === localStorage && name === key ? before : original.call(this, name);
+      };
+    }, { key: LEDGER_STORAGE_KEY, before });
+    await page.getByRole("button", { name: "Record this" }).click();
+    await expect.poll(() => queuedWrites(page)).toBe(2);
+  } finally {
+    await releaseLedgerLock(page);
+  }
+
+  await expect(sibling.getByText("First save", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not saved", { exact: true })).toBeVisible({ timeout: 3_000 });
+  await expect(page.getByLabel("Note", { exact: true })).toHaveValue("Stale attempt");
+  const reloaded = await context.newPage();
+  await reloaded.goto("/#money");
+  await expect(reloaded.getByText("First save", { exact: true })).toBeVisible();
+  await expect(reloaded.getByText("Stale attempt", { exact: true })).toHaveCount(0);
+  expect(JSON.parse((await storedRaw(reloaded))!).current_balance_cents).toBe(98_000);
 });
