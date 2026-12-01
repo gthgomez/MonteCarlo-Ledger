@@ -1,11 +1,11 @@
+import { billFrequencies } from "./bill-schedule";
 import { LedgerState } from "./types";
 
 /** Structural + semantic validation for imported/pulled ledgers. */
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const ACCEPTED_VERSIONS = new Set(["2.0", "2.1", "2.2"]);
+const ACCEPTED_VERSIONS = new Set(["2.0", "2.1", "2.2", "2.3"]);
 const INCOME_FREQUENCIES = new Set(["Weekly", "Bi-weekly", "Monthly", "One-time"]);
-const PAYMENT_RECURRENCES = new Set(["Monthly", "One-time", "Weekly", "Bi-weekly"]);
 const TRANSACTION_TYPES = new Set(["Income", "Expense", "Adjustment"]);
 
 /**
@@ -28,14 +28,14 @@ const ROW_FIELDS: Record<string, Set<string>> = {
     "id", "name", "amount_cents", "frequency", "last_payday", "next_payday", "expected_amount",
   ]),
   payments: new Set([
-    "id", "name", "amount_cents", "due_day", "recurrence", "due_date", "is_auto_withdraw",
+    "id", "name", "amount_cents", "due_day", "recurrence", "due_date", "is_auto_withdraw", "interval_days",
   ]),
   transactions: new Set([
     "id", "amount_cents", "category", "type", "date", "description",
   ]),
   bill_occurrences: new Set([
     "id", "payment_id", "due_date", "paid", "transaction_id",
-    "original_due_date", "is_user_modified",
+    "original_due_date", "is_user_modified", "amount_cents",
   ]),
   liabilities: new Set([
     "id", "name", "balance_cents", "apr_basis_points", "min_payment_cents",
@@ -174,7 +174,17 @@ export function parseLedgerState(raw: unknown): ParseResult {
     if (fieldError) return fieldError;
     if (typeof pmt.name !== "string" || pmt.name.length === 0) return fail(`${path}.name`, "must be a non-empty string");
     if (!isSafeInt(pmt.amount_cents) || pmt.amount_cents <= 0) return fail(`${path}.amount_cents`, "must be positive integer cents");
-    if (!PAYMENT_RECURRENCES.has(pmt.recurrence)) return fail(`${path}.recurrence`, "is unsupported");
+    const frequency = billFrequencies.find(({ value }) => value === pmt.recurrence);
+    if (!frequency) return fail(`${path}.recurrence`, "is unsupported");
+    if (frequency.snapshot23 && snapshotVersion !== "2.3") return fail(`${path}.recurrence`, "requires ledger version 2.3");
+    if (frequency.snapshot23 && !isDate(pmt.due_date)) return fail(`${path}.due_date`, "a first payment date is required");
+    if (pmt.recurrence === "Custom") {
+      if (!isSafeInt(pmt.interval_days) || pmt.interval_days < 1 || pmt.interval_days > 730) {
+        return fail(`${path}.interval_days`, "must be a whole number of days from 1 to 730");
+      }
+    } else if (pmt.interval_days !== undefined) {
+      return fail(`${path}.interval_days`, "only applies to a custom schedule");
+    }
     if (pmt.due_day !== undefined && pmt.due_day !== null &&
         (!isSafeInt(pmt.due_day) || pmt.due_day < 1 || pmt.due_day > 31)) {
       return fail(`${path}.due_day`, "must be 1..31 or null");
@@ -230,6 +240,12 @@ export function parseLedgerState(raw: unknown): ParseResult {
     if (!paymentIds.has(String(occ.payment_id))) return fail(`${path}.payment_id`, "references an unknown payment");
     if (!isDate(occ.due_date)) return fail(`${path}.due_date`, "must be a valid date");
     if (typeof occ.paid !== "boolean") return fail(`${path}.paid`, "must be a boolean");
+    if (occ.amount_cents !== undefined) {
+      if (snapshotVersion !== "2.3") return fail(`${path}.amount_cents`, "requires ledger version 2.3");
+      if (!isSafeInt(occ.amount_cents) || occ.amount_cents <= 0) {
+        return fail(`${path}.amount_cents`, "must be positive integer cents");
+      }
+    }
     if (occ.original_due_date !== undefined && occ.original_due_date !== null && !isDate(occ.original_due_date)) {
       return fail(`${path}.original_due_date`, "must be a valid date or null");
     }
@@ -249,7 +265,7 @@ export function parseLedgerState(raw: unknown): ParseResult {
       linkedTransactions.add(txnKey);
       const tx: any = transactionById.get(txnKey)!;
       if (tx.type !== "Expense") return fail(`${path}.transaction_id`, "must reference an Expense transaction");
-      if (Math.abs(tx.amount_cents) !== paymentAmountById.get(String(occ.payment_id))) {
+      if (Math.abs(tx.amount_cents) !== (occ.amount_cents ?? paymentAmountById.get(String(occ.payment_id)))) {
         return fail(`${path}.transaction_id`, "transaction amount does not match the bill amount");
       }
     }
@@ -287,8 +303,8 @@ export function parseLedgerState(raw: unknown): ParseResult {
       }
     }
     const hasIdentityFields = liability.linked_payment_id !== undefined || liability.is_active !== undefined;
-    if (hasIdentityFields && snapshotVersion !== "2.2") {
-      return fail(`${path}`, "linked_payment_id/is_active requires ledger version 2.2");
+    if (hasIdentityFields && snapshotVersion !== "2.2" && snapshotVersion !== "2.3") {
+      return fail(`${path}`, "linked_payment_id/is_active requires ledger version 2.2 or later");
     }
     if (liability.linked_payment_id != null) {
       const link = liability.linked_payment_id;

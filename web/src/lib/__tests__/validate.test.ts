@@ -291,3 +291,20 @@ test("rejects malformed optional revolving liability fields", () => {
   );
   assert.equal(badDue.ok, false);
 });
+
+test("2.3 keeps a linked historical amount separate from a quarterly template", () => {
+  const snapshot = {
+    version: "2.3", updated_at: "2027-01-31T00:00:00Z", current_balance_cents: -7_500,
+    incomes: [], liabilities: [],
+    payments: [{ id: "internet", name: "Internet", amount_cents: 8_500, recurrence: "Quarterly", due_date: "2027-01-31" }],
+    transactions: [{ id: "receipt", amount_cents: -7_500, date: "2027-01-31", type: "Expense" }],
+    bill_occurrences: [{
+      id: "paid", payment_id: "internet", due_date: "2027-01-31", paid: true, transaction_id: "receipt",
+      amount_cents: 7_500,
+    }],
+  };
+  assert.equal(parseLedgerState(snapshot).ok, true);
+  assert.equal(parseLedgerState({ ...snapshot, version: "2.2" }).ok, false);
+  assert.equal(parseLedgerState({ ...snapshot, bill_occurrences: [{ ...snapshot.bill_occurrences[0], amount_cents: 8_500 }] }).ok, false);
+  assert.equal(parseLedgerState({ ...snapshot, payments: [{ ...snapshot.payments[0], recurrence: "Custom" }] }).ok, false);
+});

@@ -1,11 +1,11 @@
-import unittest
 import os
-from unittest.mock import patch, MagicMock
-from datetime import datetime
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 
-from monte_carlo_ledger import db_manager
-from monte_carlo_ledger.ui import prompt_user, CancelInput
-from monte_carlo_ledger import workflow_onboarding, workflow_payments
+from monte_carlo_ledger import db_manager, workflow_onboarding, workflow_payments
+from monte_carlo_ledger.ui import CancelInput, prompt_user
 
 
 class TestPromptUser(unittest.TestCase):
@@ -314,7 +314,10 @@ class TestManagePaymentsMenu(unittest.TestCase):
         if os.path.exists(self.test_db):
             os.remove(self.test_db)
 
-    def _make_payment(self, name="Rent", amount=150000, recurrence="Monthly", due_day=1, due_date=None):
+    def _make_payment(
+        self, name="Rent", amount=150000, recurrence="Monthly", due_day=1,
+        due_date=None, interval_days=None,
+    ):
         """Helper to create a mock Payment object."""
         from monte_carlo_ledger.db_manager import Payment
         return Payment(
@@ -324,6 +327,7 @@ class TestManagePaymentsMenu(unittest.TestCase):
             recurrence=recurrence,
             due_day=due_day,
             due_date=due_date,
+            interval_days=interval_days,
         )
 
     def test_empty_list(self):
@@ -389,6 +393,28 @@ class TestManagePaymentsMenu(unittest.TestCase):
                     with patch('monte_carlo_ledger.db_manager.update_payment') as mock_update:
                         workflow_payments.manage_payments_menu()
                         mock_update.assert_called_once()
+
+    def test_extended_schedule_is_displayed_and_edit_fails_closed(self):
+        payment = self._make_payment(
+            recurrence="Custom", due_day=28, due_date="2026-12-15", interval_days=45,
+        )
+        inputs = ['1', '1', '', '3']
+        with patch('monte_carlo_ledger.workflow_payments.clear_screen'):
+            with patch('monte_carlo_ledger.workflow_payments.wait_for_user'):
+                with patch('monte_carlo_ledger.db_manager.get_all_payments', return_value=[payment]):
+                    with patch('builtins.input', side_effect=inputs):
+                        with patch('monte_carlo_ledger.db_manager.update_payment') as mock_update:
+                            with patch('monte_carlo_ledger.workflow_payments.cprint') as mock_print:
+                                output = StringIO()
+                                with redirect_stdout(output):
+                                    workflow_payments.manage_payments_menu()
+                                mock_update.assert_not_called()
+                                rendered = output.getvalue() + " ".join(
+                                    str(call.args[0]) for call in mock_print.call_args_list
+                                )
+                                self.assertIn("Every 45 days", rendered)
+                                self.assertIn("anchor day 28", rendered)
+                                self.assertIn("not editable", rendered)
 
     def test_delete_payment(self):
         """Deleting a payment calls delete_payment."""
