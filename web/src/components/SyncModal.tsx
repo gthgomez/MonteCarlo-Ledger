@@ -156,7 +156,13 @@ export function SyncModal({
     return () => {
       if (activeOperationRef.current !== "push") invalidateOperation();
       dialog.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      if (opener instanceof HTMLElement && opener.isConnected && opener.getClientRects().length > 0) {
+        opener.focus();
+      } else {
+        const searchBtn = document.querySelector<HTMLElement>('button[aria-label="Search and commands"]');
+        if (searchBtn && searchBtn.getClientRects().length > 0) searchBtn.focus();
+        else document.getElementById("content")?.focus();
+      }
     };
   }, [isOpen, invalidateOperation]);
 
@@ -610,12 +616,10 @@ export function SyncModal({
         event.preventDefault();
         handleClose();
       }}
-      style={{ background: "var(--mg-dialog-bg)" }}
-      className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto scroll-pt-20 rounded-hero border border-line px-4 pb-4 text-ink shadow-card backdrop-blur-md backdrop:bg-black/60 sm:px-5"
+      className="mg-dialog-surface m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto scroll-pt-20 rounded-hero border border-line px-4 pb-4 text-ink shadow-card backdrop:bg-black/60 sm:px-5"
     >
         <div
-          style={{ background: "var(--mg-dialog-bg)" }}
-          className="sticky top-0 z-10 mb-4 flex items-center justify-between border-b border-line py-2"
+          className="mg-dialog-surface sticky top-0 z-10 mb-4 flex items-center justify-between border-b border-line py-2"
         >
           <div className="flex items-center gap-2">
             <Cloud className="h-4 w-4 text-accent" />

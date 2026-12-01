@@ -447,6 +447,27 @@ dialog::backdrop {
   color: var(--faint);
 }
 
+.workspace-sheet-backdrop .workspace-nav-item:hover:not(:disabled) {
+  background: var(--inset);
+}
+
+.workspace-rail .workspace-nav-item[aria-current="page"],
+.workspace-sheet-backdrop .workspace-nav-item[aria-current="page"] {
+  border-color: var(--mg-nav-active-border);
+  background: var(--mg-nav-active-bg);
+  box-shadow: var(--mg-nav-active-shadow);
+}
+
+.workspace-rail .workspace-nav-item[aria-current="page"] svg,
+.workspace-sheet-backdrop .workspace-nav-item[aria-current="page"] svg {
+  color: var(--mg-cyan-bright);
+}
+
+:root:not([data-theme="dark"]) .workspace-rail .workspace-nav-item[aria-current="page"] svg,
+:root:not([data-theme="dark"]) .workspace-sheet-backdrop .workspace-nav-item[aria-current="page"] svg {
+  color: var(--accent);
+}
+
 .workspace-tool,
 .workspace-collapse,
 .workspace-nav-item {
@@ -659,6 +680,16 @@ dialog::backdrop {
 
 /* ---------- Command / Menu Dialog ---------- */
 
+.mg-dialog-surface {
+  background: var(--mg-dialog-bg);
+}
+
+@supports (backdrop-filter: blur(12px)) {
+  .mg-dialog-surface {
+    backdrop-filter: blur(12px);
+  }
+}
+
 .workspace-command {
   width: min(34rem, calc(100% - 1.5rem));
   max-height: min(38rem, calc(100dvh - 2rem));
@@ -672,7 +703,17 @@ dialog::backdrop {
 }
 
 @supports (backdrop-filter: blur(16px)) {
-  .workspace-command {
+  .mg-dialog-surface {
+  background: var(--mg-dialog-bg);
+}
+
+@supports (backdrop-filter: blur(12px)) {
+  .mg-dialog-surface {
+    backdrop-filter: blur(12px);
+  }
+}
+
+.workspace-command {
     backdrop-filter: blur(16px);
   }
 }
@@ -896,7 +937,7 @@ dialog::backdrop {
 
 .home-attention-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.75rem;
   min-height: 3.625rem;
   width: 100%;
@@ -1110,14 +1151,6 @@ dialog::backdrop {
   .workspace-collapse:hover:not(:disabled) {
     background: var(--inset);
   }
-  .workspace-rail .workspace-nav-item[aria-current="page"] {
-    border-color: var(--mg-nav-active-border);
-    background: var(--mg-nav-active-bg);
-    box-shadow: var(--mg-nav-active-shadow);
-  }
-  .workspace-rail .workspace-nav-item[aria-current="page"] svg {
-    color: var(--mg-cyan-bright);
-  }
   .workspace-rail-footer {
     display: flex;
     align-items: center;
@@ -1275,15 +1308,22 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-transparency: reduce) {
+  :root,
+  [data-theme="dark"] {
+    --mg-dialog-bg: var(--surface);
+  }
   .mg-glass,
   .mg-glass-signature,
   .mg-glass-violet,
   .mg-glass-quiet,
+  .mg-dialog-surface,
   .workspace-rail,
   .workspace-mobile-nav,
   .workspace-sheet-backdrop,
-  .workspace-command {
+  .workspace-command,
+  [class*="backdrop-blur"] {
     backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     background: var(--surface) !important;
   }
   .workspace-rail {
@@ -1302,8 +1342,10 @@ dialog::backdrop {
   .mg-glass-signature,
   .mg-glass-violet,
   .mg-glass-quiet,
+  .mg-dialog-surface,
   .workspace-rail,
   .workspace-mobile-nav,
+  .workspace-sheet-backdrop,
   .workspace-command,
   .home-attention-item,
   .mg-pill {

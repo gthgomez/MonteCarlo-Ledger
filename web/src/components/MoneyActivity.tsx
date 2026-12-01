@@ -524,8 +524,7 @@ export function MoneyActivity({ state, asOf, onEdit, onDiscardDraft, saving, ini
       >
         {transactionEdit !== null && (
           <div
-            style={{ background: "var(--mg-dialog-bg)" }}
-            className="absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-2xl border border-line shadow-xl backdrop-blur-md sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-full sm:max-w-md sm:rounded-none sm:border-y-0 sm:border-r-0"
+            className="mg-dialog-surface absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-2xl border border-line shadow-xl sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-full sm:max-w-md sm:rounded-none sm:border-y-0 sm:border-r-0"
           >
             <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
               <div className="min-w-0">

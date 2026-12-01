@@ -92,11 +92,35 @@ export function Header({
   const menuButton = useRef<HTMLButtonElement>(null);
   const themeLabel = theme === "dark" ? "Use light theme" : "Use dark theme";
 
+  function isVisibleControl(element: HTMLElement | null | undefined): element is HTMLElement {
+    return (
+      element instanceof HTMLElement &&
+      element.isConnected &&
+      element !== document.body &&
+      element.getClientRects().length > 0 &&
+      window.getComputedStyle(element).visibility !== "hidden"
+    );
+  }
+
+  function restoreVisibleFocus(preferred: HTMLElement | null | undefined, fallback?: HTMLElement | null) {
+    if (isVisibleControl(preferred)) {
+      preferred.focus();
+      return;
+    }
+    if (isVisibleControl(fallback)) {
+      fallback.focus();
+      return;
+    }
+    if (isVisibleControl(searchButton.current)) {
+      searchButton.current.focus();
+      return;
+    }
+    document.getElementById("content")?.focus();
+  }
+
   function closePalette() {
     dialog.current?.close();
-    const target = opener.current;
-    if (target?.isConnected && target !== document.body) target.focus();
-    else searchButton.current?.focus();
+    restoreVisibleFocus(opener.current, searchButton.current);
   }
 
   function openMobileMenu(trigger?: HTMLElement | null) {
@@ -111,9 +135,7 @@ export function Header({
     mobileMenuDialog.current?.close();
     setMenuOpen(false);
     if (restore) {
-      const target = menuOpener.current;
-      if (target?.isConnected && target !== document.body) target.focus();
-      else menuButton.current?.focus();
+      restoreVisibleFocus(menuOpener.current, menuButton.current);
     }
   }
 
@@ -396,8 +418,12 @@ export function Header({
         ref={mobileMenuDialog}
         className="workspace-sheet-backdrop"
         aria-labelledby="workspace-mobile-menu-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          closeMobileMenu(true);
+        }}
         onClick={(event) => {
-          if (event.target === event.currentTarget) closeMobileMenu();
+          if (event.target === event.currentTarget) closeMobileMenu(true);
         }}
         onClose={() => setMenuOpen(false)}
       >
@@ -507,12 +533,16 @@ export function Header({
         ref={dialog}
         className="workspace-command"
         aria-labelledby="workspace-command-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          closePalette();
+        }}
         onClick={(event) => {
           if (event.target === event.currentTarget) closePalette();
         }}
         onClose={() => {
           if ((!opener.current || !opener.current.isConnected) && document.activeElement === document.body) {
-            searchButton.current?.focus();
+            restoreVisibleFocus(searchButton.current);
           }
         }}
         onKeyDown={(event) => {

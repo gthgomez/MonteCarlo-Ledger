@@ -120,6 +120,7 @@ function ForecastBody({
   } = forecast;
   const previewDays = Math.min(30, horizonDays);
   const hasGap = safeSpendCents !== null && safeSpendCents < 0;
+  const exactShortfall = plannedLowCents < 0;
   const hasReserve = reserveCents > 0;
   const isDefaultRank = quantileNum * 10 === quantileDen;
   const spendLabel = hasGap
@@ -171,6 +172,8 @@ function ForecastBody({
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
               {hasGap ? (
                 <StatusChip tone="danger">Below target reserve</StatusChip>
+              ) : exactShortfall ? (
+                <StatusChip tone="danger">Exact schedule shortfall</StatusChip>
               ) : overdraftPpm > 0 ? (
                 <StatusChip tone="warning">Some modeled shortfalls</StatusChip>
               ) : !isDefaultRank ? (
@@ -180,7 +183,7 @@ function ForecastBody({
                   <Zap size={14} aria-hidden="true" /> Within your plan
                 </span>
               )}
-              <StatusChip tone={hasGap ? "danger" : !isDefaultRank || overdraftPpm > 0 ? "warning" : "accent"}>
+              <StatusChip tone={hasGap || exactShortfall ? "danger" : !isDefaultRank || overdraftPpm > 0 ? "warning" : "accent"}>
                 {horizonDays} days
               </StatusChip>
               <button
@@ -308,8 +311,8 @@ function ForecastBody({
                       aria-hidden="true"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="text-[13px] font-semibold leading-snug text-ink">{insight.title}</p>
-                      <p className="mt-0.5 line-clamp-2 text-xs text-muted">{insight.detail}</p>
+                      <p className="text-[13px] font-semibold leading-snug text-ink break-words">{insight.title}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-muted break-words">{insight.detail}</p>
                     </div>
                     {insight.action ? (
                       <button
