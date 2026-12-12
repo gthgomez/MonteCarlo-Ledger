@@ -27,7 +27,7 @@ env:
   ANDROID_REPO: gthgomez/MonteCarloLedger-Android
   # Historical reference for automatic checks; never an exact-candidate fallback.
   # Both checkouts must carry matching corpora for the strict comparison.
-  ANDROID_PIN_SHA: 7216e8d41994b63918c676c173cc306407ef04a9
+  ANDROID_PIN_SHA: 54036b99739ea30a003689883e9db20409f3ea93
 
 jobs:
   # Fast, always-on path: Python against the checked-in, hash-pinned Kotlin baseline. Runs on
