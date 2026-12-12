@@ -1,0 +1,55 @@
+{
+  "scenario": {
+    "contract_version": "2.0",
+    "scenario_id": "legacy-adjustment-clamp",
+    "as_of": "2027-02-01",
+    "starting_balance_cents": 10000,
+    "horizon_days": 7,
+    "events": [
+      {
+        "date": "2027-02-02",
+        "type": "adjustment",
+        "amount_cents": 50000,
+        "name": "Balance correction"
+      },
+      {
+        "date": "2027-02-03",
+        "type": "expense",
+        "amount_cents": -20000,
+        "name": "Bill"
+      }
+    ],
+    "simulation": {
+      "runs": 200,
+      "seed": 7,
+      "income_variation_min": 0,
+      "income_variation_max": 0,
+      "expense_variation_min": -10,
+      "expense_variation_max": 10,
+      "surprise_probability_ppm": 0
+    }
+  },
+  "expected_status": "frozen",
+  "notes": "MCD-0028 compatibility. Replay 2.0 with a draw for the adjustment and its nonpositive clamp.",
+  "expected": {
+    "contract_version": "2.0",
+    "scenario_id": "legacy-adjustment-clamp",
+    "forecast": {
+      "minimum_balance_cents": 10000,
+      "minimum_balance_date": "2027-02-01",
+      "ending_balance_cents": 40000,
+      "first_negative_date": null
+    },
+    "risk": {
+      "negative_balance_probability_ppm": 1000000,
+      "minimum_balance_p10_cents": -11600,
+      "minimum_balance_p50_cents": -10000,
+      "minimum_balance_p90_cents": -8200,
+      "ending_balance_p10_cents": -11600,
+      "ending_balance_p50_cents": -10000,
+      "ending_balance_p90_cents": -8200,
+      "projected_low_point_cents": 10000,
+      "safe_to_spend_cents": -11600
+    }
+  }
+}

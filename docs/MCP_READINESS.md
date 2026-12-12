@@ -176,7 +176,7 @@ def handle(name, args):
 - `validate_scenario` schema-level and engine-level error codes, including date, amount and
   overflow cases,
 - a missing validation dependency yields `VALIDATION_UNAVAILABLE`, never `valid: true`,
-- contract-version boundaries: omission, `null`, numbers, unknown strings, 1.0–1.2, 2.0,
+- contract-version boundaries: omission, `null`, numbers, unknown strings, 1.0–1.2, 2.0, 3.0,
 - `financial_snapshot` balances/freshness, bounded queries (no full-ledger materialization), and
   full-suite read-only behaviour,
 - deterministic debt strategy comparison with the cash-flow caveat,

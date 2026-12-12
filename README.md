@@ -120,7 +120,7 @@ python -m uvicorn monte_carlo_ledger.api:app --reload --host 127.0.0.1 --port 80
 The Web companion is available at:
 👉 **[https://montecarlo-ledger.vercel.app](https://montecarlo-ledger.vercel.app)**
 
-The Web app runs Contract 2.0 simulations in the browser. Your ledger stays there unless you
+The Web app runs Contract 3.0 simulations in the browser. Balance corrections keep their signed amounts on every simulated path. Your ledger stays there unless you
 choose to export or sync it. The optional vault receives an encrypted snapshot and sync
 metadata. A Web push also stores validated budget targets and forecast settings (reserve, plan
 window, and risk assumptions) in a separate encrypted settings object under a derived vault ID,
