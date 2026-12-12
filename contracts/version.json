@@ -1,16 +1,16 @@
 {
-  "contract_version": "2.0",
+  "contract_version": "3.0",
   "components": {
     "money": "1.0",
     "timeline": "1.1",
     "ledger": "1.0",
     "forecast": "1.0",
-    "simulation": "1.1",
+    "simulation": "2.0",
     "risk": "1.0",
     "debt": "1.0"
   },
   "status": "released",
   "created_at": "2026-10-06",
-  "updated_at": "2026-11-07",
-  "released_at": "2026-11-07"
+  "updated_at": "2026-12-11",
+  "released_at": "2026-12-11"
 }

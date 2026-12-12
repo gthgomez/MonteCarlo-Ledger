@@ -64,7 +64,7 @@ const invalidFixtures = loadFixtures("invalid");
 
 // Golden-corpus discipline: the counts are part of the contract evidence (MC-07). A corpus
 // change must consciously update these pins together with the cross-engine baselines.
-const EXPECTED_VALID_COUNT = 31;
+const EXPECTED_VALID_COUNT = 35;
 const EXPECTED_INVALID_COUNT = 7;
 
 test("fixture corpus counts match the pinned golden corpus", () => {
@@ -149,10 +149,10 @@ test("contract_version boundary policy (MCD-0027)", () => {
   };
 
   // Key absent → documented default = latest released version.
-  assert.equal(runScenario({ ...base }).contract_version, "2.0");
+  assert.equal(runScenario({ ...base }).contract_version, "3.0");
 
   // Every supported explicit version is honoured and echoed.
-  for (const version of ["1.0", "1.1", "1.2", "2.0"]) {
+  for (const version of ["1.0", "1.1", "1.2", "2.0", "3.0"]) {
     assert.equal(
       runScenario({ ...base, contract_version: version }).contract_version,
       version
@@ -160,7 +160,7 @@ test("contract_version boundary policy (MCD-0027)", () => {
   }
 
   // Explicitly malformed values are rejected, never silently replaced by the default.
-  for (const bad of [null, 2.0, 2, {}, [], "", "3.0", "not-a-version"]) {
+  for (const bad of [null, undefined, 2, 3, {}, [], "", "3", "3.0 ", "3.1", "not-a-version"]) {
     assert.throws(
       () => runScenario({ ...base, contract_version: bad }),
       /SCHEMA_INVALID|unsupported contract_version/,

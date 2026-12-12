@@ -87,7 +87,7 @@ def test_every_operation_exposes_complete_provenance(seeded):
         assert REQUIRED_PROVENANCE <= set(ledger), name
         assert ledger["as_of"] == AS_OF, name
         assert ledger["read_only"] is True, name
-        assert ledger["contract_version"] == "2.0", name
+        assert ledger["contract_version"] == "3.0", name
         assert isinstance(ledger["snapshot"], dict), name
         assert "basis" in ledger["model"], name
 
@@ -105,7 +105,7 @@ def test_risk_and_purchase_provenance_record_the_simulation(seeded):
 
 def test_financial_snapshot_describes_its_source(seeded):
     snapshot = decisions.financial_snapshot()
-    assert snapshot["contract_version"] == "2.0"
+    assert snapshot["contract_version"] == "3.0"
     assert snapshot["read_only"] is True
     assert snapshot["hypothetical"] is False
     assert snapshot["cached_balance_cents"] == snapshot["stored_balance_cents"]

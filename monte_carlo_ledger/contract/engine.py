@@ -1,4 +1,4 @@
-"""Pure, clock-free reference engine for the MonteCarlo semantic contract (1.0 - 2.0).
+"""Pure, clock-free reference engine for the MonteCarlo semantic contract (1.0 - 3.0).
 
 This module is the Python reference implementation of the contract. It has no
 database, no wall-clock, and no floating point in any contract-observable value.
@@ -24,8 +24,8 @@ from .money import (
 )
 from .prng import SplitMix64
 
-CONTRACT_VERSION = "2.0"
-SUPPORTED_CONTRACT_VERSIONS = ("1.0", "1.1", "1.2", "2.0")
+CONTRACT_VERSION = "3.0"
+SUPPORTED_CONTRACT_VERSIONS = ("1.0", "1.1", "1.2", "2.0", "3.0")
 _MAX_OCCURRENCES = 100_000
 _MAX_SIMULATION_RUNS = 100_000
 _MONTH_STEPS = {"monthly": 1, "bimonthly": 2, "quarterly": 3, "semiannually": 6, "annually": 12}
@@ -386,7 +386,7 @@ def _params(simulation: Dict[str, Any]) -> Dict[str, Any]:
 def _simulate_once(
     base: List[Dict[str, Any]], start: int, as_of: date, horizon: int,
     window_end: date, p: Dict[str, Any], rng: SplitMix64,
-    fixed_orders: Optional[set[int]] = None,
+    fixed_orders: Optional[set[int]], surprise_order: int,
 ) -> Dict[str, Any]:
     scenario = [dict(e) for e in base]
     imin, imax = p["income_variation_min"], p["income_variation_max"]
@@ -420,7 +420,7 @@ def _simulate_once(
                 amount = -rng.next_int(p["surprise_amount_min"], p["surprise_amount_max"])
                 scenario.append(
                     {"date": d, "amount": amount, "type": "expense",
-                     "sequence": 1, "order": len(base) + i, "name": "Unexpected Expense"}
+                     "sequence": 1, "order": surprise_order + i, "name": "Unexpected Expense"}
                 )
     return forecast(start, as_of, _ordered(scenario))
 
@@ -458,12 +458,22 @@ def _run_scenario(
 
     start = require_cents(scenario.get("starting_balance_cents"), "starting_balance_cents")
     p = _params(simulation)
+    surprise_order = len(base)
+    if result["contract_version"] == "3.0":
+        # Filtered events can leave holes in the original input indexes. Append
+        # surprises after the last retained index on date and sequence ties.
+        surprise_order = max((event["order"] for event in base), default=-1) + 1
+        # MCD-0028. Preserve the signed amount and skip the draw. A purchase can be
+        # fixed independently, so combine the indexes without mutating caller state.
+        adjustments = {event["order"] for event in base if event["type"] == "adjustment"}
+        if adjustments:
+            fixed_orders = adjustments.union(fixed_orders or ())
     rng = SplitMix64(p["seed"])
     endings: List[int] = []
     minimums: List[int] = []
     negative_runs = 0
     for _ in range(p["runs"]):
-        r = _simulate_once(base, start, as_of, horizon, window_end, p, rng, fixed_orders)
+        r = _simulate_once(base, start, as_of, horizon, window_end, p, rng, fixed_orders, surprise_order)
         endings.append(r["ending_balance_cents"])
         minimums.append(r["minimum_balance_cents"])
         if r["first_negative_date"] is not None:

@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://montecarlo.dev/schemas/scenario.schema.json",
-  "title": "MonteCarlo canonical scenario (contract 2.0)",
+  "title": "MonteCarlo canonical scenario (contract 3.0)",
   "type": "object",
   "additionalProperties": false,
   "required": ["contract_version", "scenario_id", "as_of", "starting_balance_cents", "horizon_days", "events"],
   "properties": {
-    "contract_version": { "enum": ["1.0", "1.1", "1.2", "2.0"] },
+    "contract_version": { "enum": ["1.0", "1.1", "1.2", "2.0", "3.0"] },
     "scenario_id": { "type": "string", "minLength": 1 },
     "as_of": { "type": "string", "format": "date" },
     "starting_balance_cents": { "type": "integer" },

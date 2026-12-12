@@ -32,6 +32,8 @@ decision, the reason, the affected fixtures, and the contract version that intro
 | [MCD-0024](MCD-0024-occurrence-exclusions.md) | Occurrence exclusions | timeline |
 | [MCD-0025](MCD-0025-per-category-expense-variation.md) | Per-category expense variation | simulation |
 | [MCD-0026](MCD-0026-debt-domain.md) | Debt / liability amortization domain | debt |
+| [MCD-0027](MCD-0027-default-contract-version.md) | Default to the latest released version | compatibility |
+| [MCD-0028](MCD-0028-signed-adjustments.md) | Keep signed balance corrections fixed | simulation |
 
 ## How to add an MCD
 

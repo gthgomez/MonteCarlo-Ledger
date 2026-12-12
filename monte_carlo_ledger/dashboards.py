@@ -1,7 +1,7 @@
 """Interactive terminal dashboards rendered from the canonical contract engine (MC-07).
 
 Every financial number below originates in ``monte_carlo_ledger.dashboard_view`` (which runs
-the Contract 2.0 engine over an explicit ``as_of``). The only retained product heuristic is
+the canonical engine over an explicit ``as_of``). The only retained product heuristic is
 the daily pacing guidance, which is labelled non-normative and derived from the canonical
 projected low point. Rendering never reads a clock for financial placement.
 """
@@ -161,7 +161,7 @@ def render_forecast_dashboard(days_ahead: int = 90, *, as_of: date):
 
     for row in rows:
         date_disp = datetime.strptime(row["date"], "%Y-%m-%d").strftime("%m-%d-%Y")
-        amt_color = Theme.GREEN if row["type"] == "income" else Theme.RED
+        amt_color = Theme.GREEN if row["amount"] >= 0 else Theme.RED
         bal_color = Theme.GREEN if row["balance_after"] >= 0 else Theme.RED
         print(
             f"{date_disp:<10} {row['name']:<16} "
@@ -228,7 +228,7 @@ def render_timeline_dashboard(*, as_of: date):
     print()
 
     for row in rows[:10]:
-        color = Theme.GREEN if row["type"] == "income" else Theme.RED
+        color = Theme.GREEN if row["amount"] >= 0 else Theme.RED
         date_disp = datetime.strptime(row["date"], "%Y-%m-%d").strftime("%b %d")
         print(
             f"{date_disp:<8} {row['name']:<14} "

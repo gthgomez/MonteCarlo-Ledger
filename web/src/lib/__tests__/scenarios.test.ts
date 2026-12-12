@@ -72,6 +72,38 @@ test("a purchase outside the window fails closed and does not change the ledger"
   assert.deepEqual(SAMPLE_LEDGER_STATE, before);
 });
 
+test("future corrections stay fixed in the ledger forecast and purchase comparison", () => {
+  const ledger = emptyLedger(10_000);
+  ledger.current_balance_cents += 50_000;
+  ledger.transactions.push({
+    id: "correction", amount_cents: 50_000, type: "Adjustment", date: "2026-11-11", description: "Correction",
+  });
+  ledger.payments = [{
+    id: "bill", name: "Bill", amount_cents: 20_000, recurrence: "One-time", due_date: "2026-11-12",
+  }];
+  const saved = structuredClone(ledger);
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, horizonDays: 7, runs: 200, expenseVariationMin: -10,
+    expenseVariationMax: 10, surpriseProbabilityPpm: 0,
+  };
+  const current = evaluateLedger(ledger, AS_OF, assumptions);
+  const purchase = evaluatePurchase(ledger, AS_OF, assumptions, 1_000, AS_OF);
+  assert.equal(current.status, "ok");
+  assert.equal(purchase.status, "ok");
+  if (current.status !== "ok" || purchase.status !== "ok") return;
+  assert.equal(buildScenarioFromLedger(ledger, AS_OF).contract_version, "3.0");
+  assert.equal(current.outcome.contractVersion, "3.0");
+  assert.equal(purchase.outcome.contractVersion, "3.0");
+  assert.equal(current.outcome.startingBalanceCents, 10_000);
+  assert.equal(current.outcome.endingBalanceCents, 40_000);
+  assert.equal(current.outcome.overdraftPpm, 0);
+  assert.equal(current.outcome.safeSpendCents, 10_000);
+  assert.equal(purchase.outcome.safeSpendCents, 9_000);
+  assert.equal(purchase.outcome.overdraftPpm, 0);
+  assert.equal(purchase.outcome.endingBalanceP10Cents, current.outcome.endingBalanceP10Cents - 1_000);
+  assert.deepEqual(ledger, saved);
+});
+
 test("a purchase result is the engine result for that added expense", () => {
   const amount = 35_000;
   const evaluated = evaluatePurchase(SAMPLE_LEDGER_STATE, AS_OF, DEFAULT_ASSUMPTIONS, amount, AS_OF);

@@ -1,4 +1,4 @@
-# Simulation (Monte Carlo) — Contract 1.0
+# Simulation (Monte Carlo) — Contract 3.0
 
 The simulation stresses the deterministic forecast under bounded uncertainty. Given the same
 scenario and the same parameters, **every conformant engine returns the same integer results** — not
@@ -75,6 +75,8 @@ Inputs: the canonical in-window base events (from `timeline.md`), the parameters
 ```text
 1. scenario = copy(base_events)                       # canonical order
 2. for event in canonical_order(scenario):
+       if contract_version == "3.0" and event.type == adjustment:
+           continue                                         # exact amount, no draw (MCD-0028)
        if event.type == income:
            if income_variation_min != 0 or income_variation_max != 0:
                pct = next_int(income_variation_min, income_variation_max)
@@ -102,10 +104,14 @@ Inputs: the canonical in-window base events (from `timeline.md`), the parameters
 
 Notes:
 
+- In 3.0 assign generated surprises an input index after all retained events, in generation
+  order. Earlier entries outside the forecast can leave gaps in the original indexes.
+  A scheduled event at sequence 1 precedes a same-day surprise. An explicit sequence 2
+  still follows it. For older replay versions keep the historical index calculation.
 - Draws happen **only** for the branches whose range is enabled. With the defaults
   (`income -8..8`, `expense 0..0`), each run draws once per income event and never for expenses.
   This keeps the default stream simple and identical across engines.
-- **Per-category variation (contract 1.2).** A non-income event's `category` selects an
+- **Per-category variation (contract 1.2).** An eligible expense's `category` selects an
   `expense_category_variation` entry; on a match the draw comes from that entry's range and the
   scalar range is ignored for that event. An event with no category, or a category with no entry,
   falls back to the scalar range. An empty `expense_category_variation` (the default) leaves the
@@ -119,10 +125,22 @@ Notes:
   canonical order, and per-event branches are visited in that order.
 - Everything uses the integer functions from `money.md`; no floating point is involved.
 
+## Signed adjustments (contract 3.0, simulation 2.0)
+
+An adjustment is an exact correction to cash. Keep the signed amount, date and order on every
+path. Skip the variation step before looking at category, scalar or income ranges. Neither
+sign consumes a draw, even if its category matches an override. Validate the input and
+simulation parameters normally. Other expenses and surprises remain stochastic.
+
+For replays declared as 1.0, 1.1, 1.2 or 2.0, retain the historical non-income branch above.
+When that branch draws, it clamps the scaled amount to zero or below, including for positive
+corrections. Skipping that draw in 3.0 deliberately shifts the stream for subsequent events.
+Scenarios without affected adjustments keep their previous numerical results. See MCD-0028.
+
 ## Per-category expense variation (contract 1.2)
 
 `expense_category_variation` is an optional list of `{ "category", "min", "max" }` — integer percent,
-inclusive, `min <= max`. Matching is by exact `category` string on a **non-income** event:
+inclusive, `min <= max`. Matching is by exact `category` string on an eligible expense.
 
 - a matching event draws from the entry's `[min, max]` (the scalar range is not used for it);
 - a non-matching or uncategorized event falls back to the scalar `expense_variation_min/max`

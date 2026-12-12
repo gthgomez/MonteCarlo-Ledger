@@ -56,6 +56,88 @@ test("event amounts must be exact integers", () => {
   }
 });
 
+test("3.0 preserves signed adjustments under scalar and matching category variation", () => {
+  for (const amount of [5_000, -5_000]) {
+    for (const categories of [[], [{ category: "Correction", min: 25, max: 25 }]]) {
+      const input = {
+        as_of: AS_OF, horizon_days: 3, starting_balance_cents: 10_000,
+        events: [{ date: AS_OF, type: "adjustment", amount_cents: amount, category: "Correction" }],
+        simulation: {
+          runs: 10, expense_variation_min: 10, expense_variation_max: 10,
+          expense_category_variation: categories, surprise_probability_ppm: 0,
+        },
+      };
+      const actual = runScenario({ ...input, contract_version: "3.0" });
+      assert.deepEqual(runScenario(input), actual);
+      assert.equal(actual.risk.ending_balance_p50_cents, 10_000 + amount);
+      assert.equal(actual.risk.minimum_balance_p10_cents, Math.min(10_000, 10_000 + amount));
+    }
+  }
+  expectCode(() => runScenario(scenario({
+    contract_version: "3.0", events: [{ date: AS_OF, type: "adjustment", amount_cents: 0 }],
+  })), "INVALID_AMOUNT");
+});
+
+test("explicit legacy replays keep historical adjustment variation", () => {
+  for (const contract_version of ["1.0", "1.1", "1.2", "2.0"]) {
+    for (const amount of [5_000, -5_000]) {
+      const result = runScenario(scenario({
+        contract_version, starting_balance_cents: 10_000,
+        events: [{ date: AS_OF, type: "adjustment", amount_cents: amount }],
+        simulation: { runs: 10, expense_variation_min: 10, expense_variation_max: 10, surprise_probability_ppm: 0 },
+      }));
+      assert.equal(result.risk.ending_balance_p50_cents, amount > 0 ? 10_000 : 4_500);
+    }
+  }
+});
+
+test("signed adjustments consume no draws before later bills and surprises", () => {
+  const baseline = scenario({
+    contract_version: "3.0", starting_balance_cents: 20_000,
+    events: [{ date: "2026-11-03", type: "expense", amount_cents: -13_500 }],
+    simulation: {
+      runs: 200, seed: 7, expense_variation_min: -20, expense_variation_max: 20,
+      expense_category_variation: [{ category: "Correction", min: -40, max: 40 }],
+      surprise_probability_ppm: 500_000,
+    },
+  });
+  const result = runScenario(baseline);
+  assert.notEqual(result.risk.ending_balance_p10_cents, result.risk.ending_balance_p90_cents);
+  // The two corrections cancel before the first bill. Neither may shift its seeded draw.
+  const withCorrections = runScenario({
+    ...baseline,
+    events: [
+      { date: AS_OF, type: "adjustment", amount_cents: 4_000, category: "Correction" },
+      { date: AS_OF, type: "adjustment", amount_cents: -4_000 },
+      ...baseline.events,
+    ],
+  });
+  assert.deepEqual(withCorrections, result);
+});
+
+test("3.0 appends surprises after planned ties despite excluded input indexes", () => {
+  // Seed 0 hits only the second day. The +$2 correction and the $1 surprise share sequence 1.
+  const ignored = { date: "2026-10-31", type: "expense", amount_cents: -10 };
+  const credit = { date: "2026-11-02", type: "adjustment", amount_cents: 200 };
+  const plan = scenario({
+    contract_version: "3.0", starting_balance_cents: 50, horizon_days: 2,
+    simulation: {
+      seed: 0, runs: 1, surprise_probability_ppm: 500_000, surprise_check_interval_days: 1,
+      surprise_amount_min: 100, surprise_amount_max: 100,
+    },
+  });
+  const expected = runScenario({ ...plan, events: [credit] });
+  assert.equal(expected.risk.safe_to_spend_cents, 50);
+  assert.equal(expected.risk.ending_balance_p50_cents, 150);
+  const excluded = [ignored, ignored, ignored];
+  const sparse = { ...plan, events: [...excluded, credit] };
+  assert.deepEqual(runScenario(sparse), expected);
+  // Explicit sequence still takes precedence, and legacy replays keep their old tie behavior.
+  const late = runScenario({ ...plan, events: [...excluded, { ...credit, sequence: 2 }] });
+  assert.equal(late.risk.safe_to_spend_cents, -50);
+  assert.equal(runScenario({ ...sparse, contract_version: "2.0" }).risk.safe_to_spend_cents, -50);
+});
+
 test("negative reserve and reversed ranges are typed errors", () => {
   expectCode(
     () => runScenario(scenario({ simulation: { runs: 1, seed: 1, reserve_cents: -1 } })),

@@ -1,5 +1,5 @@
 /**
- * Pure, clock-free reference engine for MonteCarlo Contract 1.0 - 2.0.
+ * Pure, clock-free reference engine for MonteCarlo Contract 1.0 - 3.0.
  * Conformant with the Python reference engine inside the Web safe-integer domain
  * (|cents| <= 2^53-1). Python additionally supports the full signed int64 range.
  */
@@ -16,8 +16,8 @@ import {
 } from "./money";
 import { SplitMix64 } from "./prng";
 
-export const CONTRACT_VERSION = "2.0";
-export const SUPPORTED_CONTRACT_VERSIONS = ["1.0", "1.1", "1.2", "2.0"] as const;
+export const CONTRACT_VERSION = "3.0";
+export const SUPPORTED_CONTRACT_VERSIONS = ["1.0", "1.1", "1.2", "2.0", CONTRACT_VERSION] as const;
 const MAX_OCCURRENCES = 100000;
 const MAX_SIMULATION_RUNS = 100000;
 const MONTH_STEPS: Record<string, number> = {
@@ -429,7 +429,8 @@ function simulateOnce(
   windowEnd: Date,
   p: any,
   rng: SplitMix64,
-  fixedOrders?: ReadonlySet<number>
+  fixedOrders: ReadonlySet<number>,
+  surpriseOrderStart: number
 ): any {
   const scenario: InternalEvent[] = base.map((e) => ({ ...e }));
   const imin = p.income_variation_min;
@@ -439,9 +440,8 @@ function simulateOnce(
   const categoryRanges: Map<string, [number, number]> = p.expense_category_variation;
 
   for (const ev of scenario) {
-    // Adapter-private what-if rows are present in this cash path but consume no
-    // draw, so other bills and surprises keep their sequence.
-    if (fixedOrders?.has(ev.order)) continue;
+    // Fixed amounts keep their sign and consume no draw, preserving later draws.
+    if (fixedOrders.has(ev.order)) continue;
     if (ev.type === "income") {
       if (imin !== 0 || imax !== 0) {
         const pct = BigInt(rng.nextInt(imin, imax));
@@ -476,7 +476,7 @@ function simulateOnce(
           amount,
           type: "expense",
           sequence: 1,
-          order: base.length + i,
+          order: surpriseOrderStart + i,
           name: "Unexpected Expense",
         });
       }
@@ -557,13 +557,26 @@ function runExpandedScenario(scenario: any, fixedOrders?: ReadonlySet<number>): 
   validateSimulationParams(p);
   p.expense_category_variation = parseCategoryRanges(p.expense_category_variation);
 
+  // MCD-0028 keeps corrections exact. Preserve the adapter's fixed what-if
+  // events and the historical expense variation in explicitly older replays.
+  const fixed = new Set(fixedOrders);
+  let surpriseOrderStart = base.length;
+  if (result.contract_version === "3.0") {
+    for (const event of base) {
+      if (event.type === "adjustment") fixed.add(event.order);
+      // Filtered rows leave gaps in the original indexes. A surprise follows
+      // every planned event of the same date and sequence.
+      surpriseOrderStart = Math.max(surpriseOrderStart, event.order + 1);
+    }
+  }
+
   const rng = new SplitMix64(p.seed);
   const endings: number[] = [];
   const minimums: number[] = [];
   let negativeRuns = 0;
 
   for (let r = 0; r < p.runs; r++) {
-    const outcome = simulateOnce(base, start, asOf, horizon, windowEnd, p, rng, fixedOrders);
+    const outcome = simulateOnce(base, start, asOf, horizon, windowEnd, p, rng, fixed, surpriseOrderStart);
     endings.push(outcome.ending_balance_cents);
     minimums.push(outcome.minimum_balance_cents);
     if (outcome.first_negative_date !== null) {

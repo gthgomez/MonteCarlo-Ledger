@@ -1,3 +1,4 @@
+import { CONTRACT_VERSION } from "../contract/engine";
 import { checkedAdd, roundHalfAway, toSafeNumber } from "../contract/money";
 import { billScheduleDates } from "./bill-schedule";
 import { addDaysIso, addMonthsClamped } from "./dates";
@@ -418,7 +419,7 @@ export function buildScenarioFromLedger(
     });
   }
   const scenario: any = {
-    contract_version: "2.0",
+    contract_version: CONTRACT_VERSION,
     scenario_id: `ledger-${asOf}-${horizonDays}`,
     as_of: asOf,
     starting_balance_cents: startingBalance,

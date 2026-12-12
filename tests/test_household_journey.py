@@ -70,7 +70,7 @@ class HouseholdJourneyTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
 
-        self.assertEqual(result["contract_version"], "2.0")
+        self.assertEqual(result["contract_version"], "3.0")
         forecast = result["forecast"]
         # Opening cash (500,000 - 4,200 - 9,900) + 7 biweekly paychecks - scheduled bills.
         self.assertEqual(forecast["ending_balance_cents"], 1_539_900)

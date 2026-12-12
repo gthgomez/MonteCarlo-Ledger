@@ -83,6 +83,34 @@ const repair: PaymentItem = {
   due_date: "2026-11-09",
 };
 
+test("Home, Bills and Future distinguish signed adjustments from pay and spending", async ({ page }) => {
+  const state = ledger([subscription]);
+  state.transactions.push(
+    { id: "credit", amount_cents: 50_000, type: "Adjustment", date: "2026-11-11", description: "Credit correction" },
+    { id: "debit", amount_cents: -5_000, type: "Adjustment", date: "2026-11-12", description: "Debit correction" },
+  );
+  state.current_balance_cents += 45_000;
+  await seed(page, state);
+  const summary = (name: string) => page.getByText(name, { exact: true }).locator("..").locator("dd");
+  await expect(summary("Scheduled income")).toHaveText("$0.00");
+  await expect(summary("Scheduled payments and spending")).toHaveText("$10.00");
+  await expect(summary("Net balance adjustments")).toHaveText("$450.00");
+  await expect(summary("Planned balance afterward")).toHaveText("$2,340.00");
+  await expect(page.getByText(/Net balance adjustments total \$450\.00/)).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Bills", exact: true }).click();
+  const upcoming = page.getByRole("heading", { name: "Payments coming up" }).locator("..");
+  await expect(upcoming.getByText("Subscription", { exact: true })).toBeVisible();
+  await expect(upcoming.getByText(/correction/i)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Future", exact: true }).click();
+  const chart = page.getByRole("slider", { name: "Inspect the exact schedule by scheduled event" });
+  await chart.press("ArrowRight");
+  await expect(chart).toHaveAttribute("aria-valuetext", /Credit correction .*adjustment/);
+  await chart.press("ArrowRight");
+  await expect(chart).toHaveAttribute("aria-valuetext", /Debit correction .*adjustment/);
+});
+
 test("a queued one-time bill keeps its submitted default date through midnight and retry", async ({ page }) => {
   await page.clock.install({ time: new Date(`${AS_OF}T23:50:00Z`) });
   await page.clock.pauseAt(new Date(`${AS_OF}T23:59:50Z`));

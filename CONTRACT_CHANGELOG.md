@@ -4,6 +4,18 @@ All material changes to financial semantics are recorded here. A change that alt
 conclusion for an existing valid scenario requires a MAJOR version bump; a backward-compatible
 clarification requires a MINOR bump. Every entry links to an MCD where applicable.
 
+## 3.0 — 2026-12-11
+
+**MAJOR** · [MCD-0028](semantic-decisions/MCD-0028-signed-adjustments.md) changes simulation
+semantics for adjustments. Their signed amounts stay fixed without a draw. Previously a
+positive correction could disappear under expense variation. The path of later draws can
+change. The deterministic schedule, debt math, integer rounding and snapshot formats are unchanged.
+
+New product scenarios and versionless engine calls use 3.0. To reproduce older decisions, retain
+the original explicit version, seed and assumptions. The 38 existing fixtures are unchanged.
+Generated surprises now follow scheduled events on date and sequence ties even when
+older input rows were excluded. Four new fixtures cover both changes and legacy replay.
+
 ## 2.0 — 2026-11-07 (released)
 
 Released after fresh three-engine conformance on the merged default branches: 38/38 fixtures
