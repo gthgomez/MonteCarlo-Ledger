@@ -69,6 +69,7 @@ export interface PlanSlice<Row extends TimelineLike = TimelineLike> {
   events: Row[];
   scheduledIncomeCents: number;
   scheduledOutflowCents: number;
+  netAdjustmentCents: number;
   plannedEndingCents: number;
   plannedLowCents: number;
 }
@@ -88,8 +89,10 @@ export function slicePlan<Row extends TimelineLike>(
   const events = rows.filter((row) => row.date >= asOf && row.date < end);
   let scheduledIncomeCents = 0;
   let scheduledOutflowCents = 0;
+  let netAdjustmentCents = 0n;
   for (const event of events) {
     if (event.type === "income") scheduledIncomeCents += event.amount_cents;
+    else if (event.type === "adjustment") netAdjustmentCents += BigInt(event.amount_cents);
     else if (event.amount_cents < 0) scheduledOutflowCents += -event.amount_cents;
   }
   const plannedEndingCents = events.length
@@ -103,6 +106,7 @@ export function slicePlan<Row extends TimelineLike>(
     events,
     scheduledIncomeCents,
     scheduledOutflowCents,
+    netAdjustmentCents: Number(netAdjustmentCents),
     plannedEndingCents,
     plannedLowCents,
   };
@@ -250,6 +254,7 @@ export function describePosition(input: {
   recordedBalanceCents: number;
   scheduledIncomeCents: number;
   scheduledBillCents: number;
+  netAdjustmentCents?: number;
   plannedEndingCents: number;
   windowDays: number;
   safeSpendCents: number | null;
@@ -273,6 +278,9 @@ export function describePosition(input: {
     input.scheduledIncomeCents > 0
       ? `Scheduled income in that window is ${formatMoney(input.scheduledIncomeCents)}.`
       : `No paycheck is scheduled in that window.`;
+  const adjustments = input.netAdjustmentCents
+    ? ` Net balance adjustments total ${formatMoney(input.netAdjustmentCents)}.`
+    : "";
   const plan = input.hasSchedule
     ? `If that schedule happens exactly as entered, the balance would be ${formatMoney(input.plannedEndingCents)}.`
     : `With nothing scheduled, this plan leaves the recorded balance unchanged.`;
@@ -293,7 +301,7 @@ export function describePosition(input: {
       ? "Safe to Spend (P10)"
       : `Safe to spend (nearest-rank ${input.quantileNum}/${input.quantileDen})`;
   return {
-    lead: `${who} ${bills} ${income} ${plan}${spend}`,
+    lead: `${who} ${bills} ${income}${adjustments} ${plan}${spend}`,
     caution,
     technicalName,
   };

@@ -76,7 +76,7 @@ class MCPAdapterContractTests(unittest.TestCase):
 
     def test_engine_capabilities_shape_and_version(self):
         caps = decisions.engine_capabilities()
-        self.assertEqual(caps["contract_version"], "2.0")
+        self.assertEqual(caps["contract_version"], "3.0")
         for op in (
             "forecast", "risk", "overdraft_risk", "simulate_purchase",
             "simulate_paycheck_delay", "compare_debt_strategies",
@@ -398,12 +398,13 @@ class MCPValidationFailClosedTests(unittest.TestCase):
         cases = {
             None: "SCHEMA_INVALID",
             2.0: "SCHEMA_INVALID",
-            "3.0": "SCHEMA_INVALID",
+            "4.0": "SCHEMA_INVALID",
             "not-a-version": "SCHEMA_INVALID",
             "1.0": None,
             "1.1": None,
             "1.2": None,
             "2.0": None,
+            "3.0": None,
         }
         for value, expected in cases.items():
             with self.subTest(contract_version=value):
@@ -429,7 +430,7 @@ class MCPValidationFailClosedTests(unittest.TestCase):
         from monte_carlo_ledger import contract
 
         result = contract.run_scenario(dict(doc, as_of=AS_OF))
-        self.assertEqual(result["contract_version"], "2.0")
+        self.assertEqual(result["contract_version"], "3.0")
 
     def test_invalid_date_is_reported_by_the_engine(self):
         doc = dict(

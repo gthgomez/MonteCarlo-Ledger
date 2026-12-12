@@ -49,7 +49,7 @@ jobs:
       - name: Type check
         run: pnpm lint
 
-      - name: Unit + contract conformance (all 38 fixtures, valid and invalid)
+      - name: Unit + contract conformance (all valid and invalid fixtures)
         run: pnpm test
 
       - name: Production build

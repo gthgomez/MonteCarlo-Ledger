@@ -48,8 +48,8 @@ function formatAxisDollar(cents: number, compact = false): string {
 
 function kindLabel(point: TimelinePoint): string {
   if (point.type === "starting") return "Starting point";
-  if (point.amount_cents > 0) return "Income";
-  if (point.amount_cents < 0) return "Money out";
+  if (point.type === "income") return "Income";
+  if (point.type === "expense") return "Money out";
   return "Adjustment";
 }
 

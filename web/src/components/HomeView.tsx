@@ -417,6 +417,12 @@ function ForecastBody({
               <dt>Scheduled payments and spending</dt>
               <dd>{formatMoney(slice.scheduledOutflowCents)}</dd>
             </div>
+            {slice.events.some((event) => event.type === "adjustment") && (
+              <div>
+                <dt>Net balance adjustments</dt>
+                <dd>{formatMoney(slice.netAdjustmentCents)}</dd>
+              </div>
+            )}
             <div>
               <dt>Planned balance afterward</dt>
               <dd>{formatMoney(slice.plannedEndingCents)}</dd>

@@ -273,7 +273,7 @@ export function AdvancedView({
           </div>
           <div>
             <dt className="text-muted">Contract</dt>
-            <dd className="font-medium">2.0</dd>
+            <dd className="font-medium">{outcome.contractVersion}</dd>
           </div>
           <div>
             <dt className="text-muted">Seed / futures / window</dt>

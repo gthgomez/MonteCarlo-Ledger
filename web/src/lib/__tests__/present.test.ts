@@ -56,6 +56,25 @@ test("an empty window keeps the starting balance", () => {
   assert.equal(slice.events.length, 0);
   assert.equal(slice.plannedEndingCents, 345_000);
   assert.equal(slice.scheduledOutflowCents, 0);
+  assert.equal(slice.netAdjustmentCents, 0);
+});
+
+test("signed corrections reconcile the schedule without counting as income or spending", () => {
+  const rows = [
+    { date: "2026-11-11", name: "Debit", type: "adjustment", amount_cents: -5_000, balance_after_cents: 5_000 },
+    { date: "2026-11-12", name: "Credit", type: "adjustment", amount_cents: 50_000, balance_after_cents: 55_000 },
+    { date: "2026-11-13", name: "Rent", type: "expense", amount_cents: -20_000, balance_after_cents: 35_000 },
+  ];
+  const short = slicePlan(rows, AS_OF, 2, 10_000);
+  assert.equal(short.netAdjustmentCents, -5_000);
+  assert.equal(short.scheduledOutflowCents, 0);
+  assert.equal(short.plannedEndingCents, 5_000);
+  const full = slicePlan(rows, AS_OF, 30, 10_000);
+  assert.equal(full.scheduledIncomeCents, 0);
+  assert.equal(full.scheduledOutflowCents, 20_000);
+  assert.equal(full.netAdjustmentCents, 45_000);
+  assert.equal(full.plannedEndingCents, 35_000);
+  assert.equal(full.plannedLowCents, 5_000);
 });
 
 test("missing bill dates withhold spending guidance even when another bill is scheduled", () => {
@@ -295,6 +314,7 @@ test("position copy uses the figures it is given and does not call the median an
   assert.match(copy.lead, /\$720\.00/);
   assert.match(copy.lead, /\$800\.00/);
   assert.match(copy.lead, /sample household/);
+  assert.doesNotMatch(copy.lead, /adjustments/i);
   assert.match(copy.caution, /not a guarantee/);
   assert.match(copy.caution, /matches that modeled low point/);
   assert.equal(copy.technicalName, "Safe to Spend (P10)");

@@ -37,6 +37,7 @@ export interface ModelOutcome {
   horizonDays: number;
   startingBalanceCents: number;
   scenarioId: string;
+  contractVersion: string;
 }
 
 export interface EvaluatedTimelineRow extends TimelineRow {
@@ -79,6 +80,7 @@ function outcomeFrom(raw: any, assumptions: Assumptions, scenario: any): ModelOu
     horizonDays: assumptions.horizonDays,
     startingBalanceCents: scenario.starting_balance_cents,
     scenarioId: String(scenario.scenario_id ?? ""),
+    contractVersion: raw.contract_version,
   };
 }
 

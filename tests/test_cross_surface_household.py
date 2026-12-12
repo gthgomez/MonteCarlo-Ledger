@@ -1,4 +1,4 @@
-"""Cross-surface household journey: one synthetic ledger, one Contract 2.0 oracle.
+"""Cross-surface household journey: one synthetic ledger, one shared contract oracle.
 
 Traces income, bills, liabilities and opening balances through the Python
 restore → scenario → evaluate path that must match the Web companion's shared

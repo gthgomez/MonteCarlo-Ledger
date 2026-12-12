@@ -1115,6 +1115,7 @@ export default function Home() {
       recordedBalanceCents: outcome.startingBalanceCents,
       scheduledIncomeCents: fullSlice.scheduledIncomeCents,
       scheduledBillCents: fullSlice.scheduledOutflowCents,
+      netAdjustmentCents: fullSlice.netAdjustmentCents,
       plannedEndingCents: fullSlice.plannedEndingCents,
       windowDays: assumptions.horizonDays,
       safeSpendCents,

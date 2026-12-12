@@ -197,7 +197,7 @@ def _ledger_status(
         "overdue_obligations": overdue,
         "snapshot": counts,
         "model": {
-            "basis": "canonical Contract 2.0 deterministic projection + SplitMix64 Monte Carlo",
+            "basis": f"canonical Contract {CONTRACT_VERSION} deterministic projection + SplitMix64 Monte Carlo",
             "assumptions": (
                 "Synthetic scenario derived from persisted ledger data; no historical "
                 "calibration is applied and probabilities are model estimates, not forecasts."
@@ -608,7 +608,7 @@ def compare_debt_strategies(
         ):
             model_warnings.append(
                 f"Revolving liability {liability.get('id')!r} declares no minimum "
-                "percent or floor. Contract 2.0 models its minimum payment as zero, "
+                f"percent or floor. Contract {CONTRACT_VERSION} models its minimum payment as zero, "
                 "so the balance never amortizes; set min_payment_percent_bps or "
                 "min_payment_floor_cents for a meaningful payoff plan."
             )

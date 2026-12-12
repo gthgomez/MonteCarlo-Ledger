@@ -254,7 +254,7 @@ export function BillsView({
     ),
     [state, asOf]
   );
-  const upcoming = slice?.events.filter((event) => event.amount_cents < 0 && event.source?.kind !== "debt-minimum") ?? null;
+  const upcoming = slice?.events.filter((event) => event.type === "expense" && event.source?.kind !== "debt-minimum") ?? null;
   const hasDebtMinimum = debtMinimums.length > 0;
   const paidHistory = useMemo(() => {
     const payments = new Map(state.payments.map((payment) => [String(payment.id), payment]));
