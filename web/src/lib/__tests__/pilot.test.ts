@@ -33,3 +33,26 @@ test("deduplicate invoices, subtract costs and exclude dry runs from real totals
   assert.equal(economics(rows,0,0,"live").gross,0);
   assert.throws(()=>economics([one,{...one,paidCents:1}],0,0,"synthetic"));
 });
+
+test("later payments cannot replace a fully refunded first renewal", () => {
+  const first = {synthetic:true, id:"A", customer:"P01", first:true, renewalDue:true,
+    paidCents:499, refundCents:0, feeCents:25, time:1};
+  const refunded = {...first, id:"B", first:false, time:2, refundCents:499};
+  const later = {...refunded, id:"C", time:3, refundCents:0};
+  const result = economics([later,refunded,first,refunded],10,20,"synthetic");
+  assert.equal(result.eligible,1);
+  assert.equal(result.renewed,0);
+  assert.equal(result.churned,1);
+  assert.equal(result.net,893); // 499 + 0 + 499 less three fees and 30 fixed costs
+  assert.equal(economics([later,first,{...refunded, refundCents:0}],0,0,"synthetic").renewed,1);
+});
+
+test("a missing start or ambiguous renewal order requires reconciliation", () => {
+  const first = {synthetic:true,id:"A",customer:"P01",first:true,renewalDue:true,
+    paidCents:499,refundCents:0,feeCents:0,time:1};
+  const next = {...first, id:"B",first:false,time:2};
+  assert.throws(() => economics([next],0,0,"synthetic"), /initial/);
+  assert.throws(() => economics([first,{...first,id:"X",time:3}],0,0,"synthetic"), /initial/);
+  assert.throws(() => economics([first,next,{...next,id:"C"}],0,0,"synthetic"), /order/);
+  assert.equal(economics([{...first,refundCents:499},next],0,0,"synthetic").eligible,0);
+});

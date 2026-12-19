@@ -78,7 +78,9 @@ export interface Sale {
 /** Settled invoices ordered by settlement time. Only the first renewal counts. */
 export function economics(rows:Sale[], hosting:number, acquisition:number, mode:"synthetic"|"live") {
   const people = new Map<string,boolean>();
-  const renewed = new Set<string>();
+  const latest = new Map<string, number>();
+  const observedRenewal = new Set<string>();
+  let renewed = 0;
   const receipts = new Map<string,string>();
   let gross=0, refunds=0, fees=0;
   for (const row of rows.filter(r=>r.synthetic === (mode==="synthetic")).sort((x,y)=>x.time-y.time || x.id.localeCompare(y.id))) {
@@ -92,14 +94,22 @@ export function economics(rows:Sale[], hosting:number, acquisition:number, mode:
     gross=count(gross+count(row.paidCents));
     refunds=count(refunds+count(row.refundCents));
     fees=count(fees+count(row.feeCents));
-    if (row.paidCents === row.refundCents) continue;
+    const previous = latest.get(row.customer);
+    if (previous === row.time) throw Error("Resolve settlement order");
+    if (row.first !== (previous === undefined)) throw Error("Expected one initial settlement per customer");
+    latest.set(row.customer, row.time);
+    const paid = row.paidCents > row.refundCents;
     if (row.first) {
-      if (!people.has(row.customer)) people.set(row.customer,row.renewalDue);
-    } else if (people.get(row.customer)) renewed.add(row.customer);
+      if (paid) people.set(row.customer, row.renewalDue);
+    } else if (people.get(row.customer) && !observedRenewal.has(row.customer)) {
+      // Even a fully refunded renewal closes the first renewal observation.
+      observedRenewal.add(row.customer);
+      if (paid) renewed++;
+    }
   }
   const eligible = [...people.values()].filter(Boolean).length;
   const net = gross-refunds-fees-count(hosting)-count(acquisition);
   if (!Number.isSafeInteger(net)) throw Error("Totals exceed reporting limits");
   return {mode, gross, refunds, fees, hosting, acquisition, net, payers:people.size,
-    firstFive:[...people.keys()].slice(0,5), eligible, renewed:renewed.size, churned:eligible-renewed.size};
+    firstFive:[...people.keys()].slice(0,5), eligible, renewed, churned:eligible-renewed};
 }
