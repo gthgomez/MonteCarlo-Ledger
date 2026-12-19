@@ -48,6 +48,9 @@ importers:
       postcss:
         specifier: ^8.5.23
         version: 8.5.30
+      stripe:
+        specifier: 23.4.0
+        version: 23.4.0(@types/node@20.19.43)
       tailwindcss:
         specifier: ^3.4.13
         version: 3.4.19
@@ -739,6 +742,15 @@ packages:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
     engines: {node: '>=0.10.0'}
 
+  stripe@23.4.0:
+    resolution: {integrity: sha512-9TCSxe0M1pQheiq1CwF0at7AOLZn3FWQma5KOk3k239jNZRMbknTsMeNPQO2xCxXEzDAoYn9LNznScfroZq91A==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@types/node': '>=20'
+    peerDependenciesMeta:
+      '@types/node':
+        optional: true
+
   styled-jsx@5.1.6:
     resolution: {integrity: sha512-qSVyDTeMotdvQYoHWLNGwRFJHC+i+ZvdBRYosOFgC+Wg1vx4frN2/RG/NA7SYqqvKNLf39P2LSRA2pu6n0XYZA==}
     engines: {node: '>= 12.0.0'}
@@ -1409,6 +1421,10 @@ snapshots:
     optional: true
 
   source-map-js@1.2.2: {}
+
+  stripe@23.4.0(@types/node@20.19.43):
+    optionalDependencies:
+      '@types/node': 20.19.43
 
   styled-jsx@5.1.6(react@19.3.1):
     dependencies:

@@ -17,10 +17,10 @@ from .contract import (
     CONTRACT_VERSION,
     ContractError,
     run_scenario,
-    run_scenario_with_fixed_events,
 )
 from .contract.engine import SIMULATION_DEFAULTS, SUPPORTED_CONTRACT_VERSIONS
 from .contract.money import MAX_MONEY_CENTS
+from .guidance import run_decision
 
 DEFAULT_HORIZON_DAYS = 90
 DEFAULT_SIM: Dict[str, int] = {"runs": 500, "seed": 42}
@@ -223,6 +223,15 @@ def _attach_ledger(
     hypothetical: bool = True,
 ) -> Dict[str, Any]:
     result = dict(result)
+    # Preserve schema-valid contract results inside comparisons. Product
+    # guidance belongs to the envelope, alongside the provenance.
+    guidance = {}
+    for key, value in result.items():
+        if isinstance(value, dict) and "guidance" in value:
+            guidance[key] = value["guidance"]
+            result[key] = {k: v for k, v in value.items() if k != "guidance"}
+    if guidance:
+        result["guidance"] = guidance
     result["ledger"] = _ledger_status(
         view, as_of=as_of, horizon_days=horizon_days, sim=sim, hypothetical=hypothetical
     )
@@ -254,7 +263,7 @@ def risk(
     params = _sim(sim)
     view = _view_for(as_of, horizon_days)
     return _attach_ledger(
-        run_scenario(_build(as_of, horizon_days, params, ledger=view)),
+        run_decision(_build(as_of, horizon_days, params, ledger=view)),
         as_of=as_of,
         horizon_days=horizon_days,
         sim=params,
@@ -295,7 +304,7 @@ def simulate_purchase(
     params = _sim(dict(sim or {}))
     view = _view_for(as_of, horizon_days)
 
-    baseline = run_scenario(_build(as_of, horizon_days, dict(params), ledger=view))
+    baseline = run_decision(_build(as_of, horizon_days, dict(params), ledger=view))
     with_purchase_scenario = _build(as_of, horizon_days, dict(params), ledger=view)
     purchase_event = {
         "date": purchase_date,
@@ -305,10 +314,12 @@ def simulate_purchase(
     }
     with_purchase_scenario["events"].append(purchase_event)
     scenario_mod.canonical_event_order(with_purchase_scenario["events"])
-    fixed_order = with_purchase_scenario["events"].index(purchase_event)
+    fixed_order = next(
+        i for i, event in enumerate(with_purchase_scenario["events"]) if event is purchase_event
+    )
     # The amount and date are the decision variables. Keeping other bill variation
     # intact and consuming no draw matches the Web what-if.
-    with_purchase = run_scenario_with_fixed_events(with_purchase_scenario, {fixed_order})
+    with_purchase = run_decision(with_purchase_scenario, {fixed_order})
     return _attach_ledger(
         {
             "baseline": baseline,
@@ -352,7 +363,7 @@ def simulate_paycheck_delay(
         )
     params = _sim(sim)
     view = _view_for(as_of, horizon_days)
-    baseline = run_scenario(_build(as_of, horizon_days, dict(params), ledger=view))
+    baseline = run_decision(_build(as_of, horizon_days, dict(params), ledger=view))
     delayed_scenario = scenario_mod.build_scenario(
         as_of,
         horizon_days,
@@ -361,7 +372,7 @@ def simulate_paycheck_delay(
         ledger=view,
         paycheck_delay_days=delay_days,
     )
-    delayed = run_scenario(delayed_scenario)
+    delayed = run_decision(delayed_scenario, preserve_payday_draws=True)
     return _attach_ledger(
         {
             "baseline": baseline,
@@ -484,7 +495,10 @@ def compare_scenarios(
     for extra_events in (first_events, second_events):
         scenario = _build(as_of, horizon_days, dict(params), ledger=view)
         scenario["events"].extend(extra_events)
-        results.append(run_scenario(scenario))
+        scenario_mod.canonical_event_order(scenario["events"])
+        extra_ids = {id(event) for event in extra_events}
+        extra_orders = {i for i, event in enumerate(scenario["events"]) if id(event) in extra_ids}
+        results.append(run_decision(scenario, additional_orders=extra_orders))
     a, b = results
     return _attach_ledger(
         {
@@ -532,6 +546,7 @@ def overdraft_risk(
         "safe_to_spend_cents": risk_block["safe_to_spend_cents"],
         "forecast": forecast,
         "risk": risk_block,
+        "guidance": result["guidance"],
         # Reuse the provenance produced by the same operation instead of re-reading
         # the ledger, which could describe a different revision.
         "ledger": result["ledger"],

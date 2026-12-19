@@ -10,6 +10,7 @@ import {
 } from "@/lib/assumptions";
 import { dollarsToCents } from "@/lib/ledger-edits";
 import { formatMoney } from "@/lib/money-format";
+import { spendingCaution } from "@/lib/present";
 import { type ModelOutcome } from "@/lib/scenarios";
 import { Button, fieldClass, Notice, Panel } from "./ui";
 
@@ -262,6 +263,7 @@ export function AdvancedView({
       </Panel>
 
       {outcome && (showGuidance ? <Panel title="Technical result" lede="These fields are the engine output for the assumptions currently applied. They are estimates.">
+        {spendingCaution(outcome) && <Notice tone="warning">{spendingCaution(outcome)}</Notice>}
         <dl className="grid grid-cols-1 gap-3 break-words text-sm sm:grid-cols-2">
           <div>
             <dt className="text-muted">As of</dt>
@@ -284,6 +286,19 @@ export function AdvancedView({
           <div>
             <dt className="text-muted">Modeled amount at rank {outcome.quantileNum}/{outcome.quantileDen}</dt>
             <dd className="font-medium tabular-nums">{formatMoney(outcome.safeSpendCents)}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">Below reserve in modeled futures (ppm)</dt>
+            <dd className="font-medium tabular-nums">{outcome.belowReservePpm}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">Lower bound for the selected low point</dt>
+            <dd className="font-medium tabular-nums">
+              {outcome.samplingFloorCents === null ? "Too few paths" : formatMoney(outcome.samplingFloorCents)}
+            </dd>
+            <dd className="text-xs text-muted">
+              The 95% sampling band assumes independent paths. It cannot account for missing bills or inaccurate assumptions.
+            </dd>
           </div>
           <div>
             <dt className="text-muted">Negative balance probability (ppm)</dt>

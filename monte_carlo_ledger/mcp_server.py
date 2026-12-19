@@ -60,7 +60,7 @@ def estimate_overdraft_risk(
     return _call(decisions.overdraft_risk, as_of=as_of, horizon_days=horizon_days, sim=sim)
 
 
-@server.tool(name="get_spending_buffer", description="Conservative safe-to-spend (quantile trough minus reserve).")
+@server.tool(name="get_spending_buffer", description="Estimated margin after reserve. Read guidance for risks and sampling uncertainty.")
 def get_spending_buffer(
     as_of: str,
     horizon_days: int = decisions.DEFAULT_HORIZON_DAYS,
@@ -78,6 +78,7 @@ def get_spending_buffer(
         "basis": "p10 minimum balance minus reserve (contract MCD-0008)",
         "ledger": result["ledger"],
         "risk": result["risk"],
+        "guidance": result["guidance"],
     }
 
 

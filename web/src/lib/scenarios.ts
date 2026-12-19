@@ -1,5 +1,5 @@
 import {
-  expand, runScenario, runScenarioWithFixedEvents, sortEvents, timelineRows, type TimelineRow,
+  expand, runScenarioWithFixedEvents, sortEvents, timelineRows, type TimelineRow, type DrawSlot,
 } from "../contract/engine";
 import { ContractError } from "../contract/money";
 import { Assumptions, assumptionError, toSimulationConfig } from "./assumptions";
@@ -18,7 +18,10 @@ import { LedgerState } from "./types";
 
 export interface ModelOutcome {
   safeSpendCents: number;
+  samplingFloorCents: number | null;
+  caution: "schedule" | "sampling" | "sparse" | null;
   overdraftPpm: number;
+  belowReservePpm: number;
   minimumBalanceP10Cents: number;
   minimumBalanceP50Cents: number;
   minimumBalanceP90Cents: number;
@@ -40,6 +43,19 @@ export interface ModelOutcome {
   contractVersion: string;
 }
 
+/** Use the least headroom supported by the exact schedule, point estimate
+ * and lower sampling bound. The contract point estimate already deducts the
+ * reserve. Avoid unsafe integer differences at the edge of the money domain. */
+export function planningMarginCents(outcome: ModelOutcome): number | null {
+  if (outcome.samplingFloorCents === null) return null;
+  const margin = Math.min(
+    outcome.safeSpendCents,
+    outcome.projectedLowCents - outcome.reserveCents,
+    outcome.samplingFloorCents - outcome.reserveCents,
+  );
+  return Number.isSafeInteger(margin) ? margin : null;
+}
+
 export interface EvaluatedTimelineRow extends TimelineRow {
   source?: LedgerEventSource;
 }
@@ -58,10 +74,28 @@ function fromThrown(err: unknown): EvalResult {
   return fail(code, message);
 }
 
-function outcomeFrom(raw: any, assumptions: Assumptions, scenario: any): ModelOutcome {
+// The two-sided 95% DKW band bounds sampling error in the simulated CDF,
+// assuming independent paths. It cannot bound errors in the financial model.
+// Keep the raw contract estimate, including negative amounts, for comparison.
+export function samplingFloor(sortedLows: readonly number[], quantile: number): number | null {
+  const n = sortedLows.length;
+  if (n < 30) return null;
+  const rank = Math.ceil(n * (quantile - Math.sqrt(Math.log(40) / (2 * n))));
+  return rank > 0 ? sortedLows[rank - 1] : null;
+}
+
+function outcomeFrom(
+  raw: any, assumptions: Assumptions, scenario: any, samplingFloorCents: number | null, belowReservePpm: number
+): ModelOutcome {
   return {
     safeSpendCents: raw.risk.safe_to_spend_cents,
+    samplingFloorCents,
+    caution: raw.forecast.minimum_balance_cents <= assumptions.reserveCents ? "schedule"
+      : samplingFloorCents === null ? "sparse"
+      : samplingFloorCents <= assumptions.reserveCents ? "sampling"
+      : null,
     overdraftPpm: raw.risk.negative_balance_probability_ppm,
+    belowReservePpm,
     minimumBalanceP10Cents: raw.risk.minimum_balance_p10_cents,
     minimumBalanceP50Cents: raw.risk.minimum_balance_p50_cents,
     minimumBalanceP90Cents: raw.risk.minimum_balance_p90_cents,
@@ -87,12 +121,26 @@ function outcomeFrom(raw: any, assumptions: Assumptions, scenario: any): ModelOu
 function runBuilt(
   scenario: any,
   assumptions: Assumptions,
-  fixedOrders?: ReadonlySet<number>
+  fixedOrders?: ReadonlySet<number>,
+  slots?: readonly DrawSlot[]
 ): EvalResult {
   try {
-    const raw = fixedOrders === undefined
-      ? runScenario(scenario)
-      : runScenarioWithFixedEvents(scenario, fixedOrders);
+    // A schedule with no possible random variation has an exact model low,
+    // even for one path. Never infer this from a small sample of equal lows.
+    const canVary = (assumptions.surpriseProbabilityPpm > 0 && assumptions.surpriseAmountMax > 0 &&
+      assumptions.surpriseIntervalDays <= assumptions.horizonDays) ||
+      scenario.events.some((event: LedgerScenarioEvent, index: number) =>
+        !fixedOrders?.has(index) && (
+          (event.type === "income" && assumptions.incomeVariationMin !== assumptions.incomeVariationMax) ||
+          (event.type === "expense" && assumptions.expenseVariationMin !== assumptions.expenseVariationMax)
+        ));
+    let floor: number | null = null;
+    let belowReservePpm = 0;
+    const raw = runScenarioWithFixedEvents(scenario, fixedOrders ?? new Set(), (minimums) => {
+      const breaches = minimums.findIndex(low => low >= assumptions.reserveCents);
+      belowReservePpm = breaches < 0 ? 1_000_000 : Math.round(breaches * 1_000_000 / minimums.length);
+      floor = canVary ? samplingFloor(minimums, assumptions.quantileNum / assumptions.quantileDen) : minimums[0];
+    }, slots);
     if (!raw.risk || !raw.forecast) {
       return fail("UNKNOWN_ERROR", "The engine returned a result without a forecast.");
     }
@@ -106,7 +154,7 @@ function runBuilt(
     });
     return {
       status: "ok",
-      outcome: outcomeFrom(raw, assumptions, scenario),
+      outcome: outcomeFrom(raw, assumptions, scenario, floor, belowReservePpm),
       rows,
       debtMinimums: debtMinimumsFromEvents(orderedEvents),
     };
@@ -214,6 +262,13 @@ export function evaluateIncomeDelay(
       toSimulationConfig(assumptions)
     );
     const events: LedgerScenarioEvent[] = scenario.events;
+    // Even when a posted deposit has the same date and amount, assign
+    // the first tied draw to scheduled pay, regardless of either label.
+    sortScenarioEvents(events, (event) => {
+      const source = ledgerEventSource(event);
+      if (source?.kind === "scheduled-income") return `0:${source.incomeId}`;
+      return "1";
+    });
     const target = events.find((event) => ledgerEventSource(event)?.kind === "scheduled-income");
     if (!target) {
       return fail("NO_INCOME", "No paycheck is scheduled in this window.");
@@ -221,7 +276,9 @@ export function evaluateIncomeDelay(
     // The freshly built scenario is already in chronological order. Preserve
     // input order as the engine's same-day tiebreaker after changing its date.
     target.date = addDaysIso(target.date, delayDays);
-    return runBuilt(scenario, assumptions);
+    const end = addDaysIso(asOf, assumptions.horizonDays);
+    const slots = events.map((event, index) => event.date >= end ? "income" as const : index);
+    return runBuilt(scenario, assumptions, undefined, slots);
   } catch (err) {
     return fromThrown(err);
   }
@@ -240,8 +297,34 @@ export function evaluateBillAmount(
   const next = JSON.parse(JSON.stringify(state)) as LedgerState;
   const payment = next.payments.find((item) => String(item.id) === paymentId);
   if (!payment) return fail("PAYMENT_NOT_FOUND", paymentId);
+  const problem = assumptionError(assumptions);
+  if (problem) return fail("INVALID_ASSUMPTIONS", problem);
+  if (!isIsoDate(asOf)) return fail("INVALID_DATE", asOf);
   payment.amount_cents = amountCents;
-  return evaluateLedger(next, asOf, assumptions);
+  try {
+    const baseline = buildScenarioFromLedger(state, asOf, assumptions.horizonDays);
+    const scenario = buildScenarioFromLedger(next, asOf, assumptions.horizonDays, toSimulationConfig(assumptions));
+    // A changed amount can reorder bills, remove a linked minimum, or add
+    // one. Match by source and original slot instead of post-edit position.
+    const key = (event: LedgerScenarioEvent) => {
+      const source = ledgerEventSource(event);
+      return JSON.stringify([event.date, source?.kind === "debt-minimum"
+        ? ["debt", source.minimum.liability_id] : source]);
+    };
+    sortScenarioEvents(baseline.events, key);
+    const indices = new Map<string, number[]>();
+    const events: LedgerScenarioEvent[] = scenario.events;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const id = key(events[i]);
+      const queue = indices.get(id) ?? [];
+      queue.push(i);
+      indices.set(id, queue);
+    }
+    const slots = baseline.events.map((event: LedgerScenarioEvent) => indices.get(key(event))?.pop() ?? event.type);
+    return runBuilt(scenario, assumptions, undefined, slots);
+  } catch (err) {
+    return fromThrown(err);
+  }
 }
 
 /**
@@ -262,7 +345,9 @@ export function evaluateMonthlySetAside(
   }
   const next = JSON.parse(JSON.stringify(state)) as LedgerState;
   const dueDay = Number(asOf.split("-")[2]);
-  const hypotheticalId = "hypothetical-set-aside";
+  const existingIds = new Set(next.payments.map(payment => String(payment.id)));
+  let hypotheticalId = "hypothetical-set-aside";
+  for (let i = 1; existingIds.has(hypotheticalId); i++) hypotheticalId = `hypothetical-set-aside-${i}`;
   next.payments = [
     ...next.payments,
     {

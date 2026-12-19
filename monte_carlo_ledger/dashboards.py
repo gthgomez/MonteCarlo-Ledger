@@ -62,9 +62,10 @@ def render_monte_carlo_dashboard(days_ahead: int = 90, runs: int = 500, *, as_of
     cprint(f"{negative_runs} / {runs}", prob_col)
     print()
 
-    cprint("Safe to Spend (10th percentile trough)", Theme.BOLD)
+    cprint("Estimated margin (10th percentile trough)", Theme.BOLD)
     safe = risk["safe_to_spend_cents"]
-    cprint(f"{format_currency(safe)}", Theme.GREEN if safe >= 0 else Theme.RED)
+    cprint(format_currency(safe), Theme.YELLOW if safe > 0 else Theme.RED)
+    cprint(result["guidance"]["message"], Theme.YELLOW)
     print()
 
     cprint("Projected Low Point (deterministic)", Theme.BOLD)

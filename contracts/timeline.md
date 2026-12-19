@@ -50,6 +50,10 @@ the bill. This is the shared behavior of both engines (audit D-03). The contract
 models intraday reality; it is a fixed deterministic convention. (An implementation may separately
 surface an intraday-low warning, but that is not part of this contract.)
 
+The [ledger adapters](../docs/engineering/calculation-contract.md#same-day-adapter-order)
+sort financial attributes before labels when assigning input indexes. This
+adapter convention leaves the order of supplied raw scenarios unchanged.
+
 ## Recurrence definitions (scenario input)
 
 A canonical scenario may declare `recurrences` in addition to explicit `events`. A recurrence is a

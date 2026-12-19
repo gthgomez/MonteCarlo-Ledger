@@ -37,6 +37,8 @@ import { Button, Explain, fieldClass, Notice, StatusChip } from "./ui";
  * forecast is shown; it never stands in for a cached or invented one. */
 export interface HomeForecast {
   copy: PositionCopy;
+  warning: string | null;
+  planningMargin: number | null;
   nextPayday: { date: string; name: string; amount_cents: number } | null;
   startingBalanceCents: number;
   safeSpendCents: number | null;
@@ -101,6 +103,8 @@ function ForecastBody({
 }) {
   const {
     copy,
+    warning,
+    planningMargin,
     nextPayday,
     startingBalanceCents,
     safeSpendCents,
@@ -127,12 +131,16 @@ function ForecastBody({
     ? hasReserve
       ? "Gap to your safety reserve"
       : "Modeled cash shortfall"
-    : cautiousAmountHeading(quantileNum, quantileDen);
-  const spendDetail = hasGap
+    : warning && (planningMargin === null || planningMargin <= 0)
+      ? "Hold off on extra spending"
+      : safeSpendCents !== null && safeSpendCents > plannedLowCents - reserveCents
+        ? "Model estimate exceeds the schedule"
+        : cautiousAmountHeading(quantileNum, quantileDen);
+  const spendDetail = warning ?? (hasGap
     ? hasReserve
       ? `There’s no room for extra spending in this estimate. Going below your ${formatMoney(reserveCents)} reserve does not necessarily mean going below zero.`
       : "The selected modeled low point goes below zero without extra spending. This is an estimate, not a guarantee."
-    : `Estimated room over your ${horizonDays}-day plan after keeping ${formatMoney(reserveCents)} in reserve (estimate, not a guarantee).`;
+    : `Estimated room over your ${horizonDays}-day plan after keeping ${formatMoney(reserveCents)} in reserve (estimate, not a guarantee).`);
 
   const uniqueInsights = insights.filter(
     (item, idx, arr) => arr.findIndex((other) => other.id === item.id) === idx,
@@ -143,7 +151,7 @@ function ForecastBody({
   return (
     <>
       {assumptionsChanged && (
-        <Notice tone="warning">These results use assumptions you changed under Advanced. They are still estimates.</Notice>
+        <Notice tone="warning">These estimates use your saved forecast settings.</Notice>
       )}
       {!isDefaultRank && (
         <Notice tone="warning" title="This is not the cautious P10 amount">
@@ -174,6 +182,8 @@ function ForecastBody({
                 <StatusChip tone="danger">Below target reserve</StatusChip>
               ) : exactShortfall ? (
                 <StatusChip tone="danger">Exact schedule shortfall</StatusChip>
+              ) : warning ? (
+                <StatusChip tone="warning">Estimate only</StatusChip>
               ) : overdraftPpm > 0 ? (
                 <StatusChip tone="warning">Some modeled shortfalls</StatusChip>
               ) : !isDefaultRank ? (
@@ -370,7 +380,9 @@ function ForecastBody({
             <div className="mt-1 space-y-1 text-[11.5px] leading-snug text-ink">
               <p>{copy.lead}</p>
               <p className="text-muted">
-                This {horizonDays}-day estimate keeps {formatMoney(reserveCents)} as your reserve. Technical name:{" "}
+                {warning && (planningMargin === null || planningMargin <= 0)
+                  ? "This estimate may leave too little for your reserve."
+                  : `This ${horizonDays}-day estimate keeps ${formatMoney(reserveCents)} as your reserve.`} Technical name:{" "}
                 {copy.technicalName}.
               </p>
               <p className="text-muted">{copy.caution}</p>

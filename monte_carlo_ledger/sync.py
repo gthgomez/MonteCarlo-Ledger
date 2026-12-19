@@ -987,6 +987,16 @@ def _pre_pull_backup() -> Optional[str]:
     return backup_path
 
 
+class _VaultRedirectPolicy(urllib.request.HTTPRedirectHandler):
+    """A caller must explicitly choose the server that receives vault credentials."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_vault_opener = urllib.request.build_opener(_VaultRedirectPolicy())
+
+
 def _request_json(
     url: str,
     *,
@@ -996,6 +1006,13 @@ def _request_json(
     timeout: int = 30,
 ) -> Tuple[int, Dict[str, Any]]:
     """Perform one vault request, returning (status, parsed body) without raising on 4xx."""
+    target = urllib.parse.urlsplit(url)
+    local = target.hostname in {"localhost", "127.0.0.1", "::1"}
+    if (
+        not target.hostname or target.username is not None or target.query or target.fragment
+        or (target.scheme != "https" and not (target.scheme == "http" and local))
+    ):
+        raise ValueError("Vault requires HTTPS or loopback HTTP without credentials, query or fragment.")
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers: Dict[str, str] = {}
     if data is not None:
@@ -1004,7 +1021,7 @@ def _request_json(
         headers["Authorization"] = f"Bearer {auth_token}"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _vault_opener.open(req, timeout=timeout) as resp:
             status = getattr(resp, "status", None)
             if status is None:
                 status = resp.getcode() if hasattr(resp, "getcode") else 200
@@ -1098,7 +1115,7 @@ def sync_init(vault_id: str, passphrase: Optional[str] = None, server_url: str =
         # with its stored salt instead of overwriting it or failing opaquely.
         return _join_existing_vault(vault_id, passphrase, server_url)
     if status not in (200, 201):
-        raise ValueError(f"Vault creation failed (HTTP {status}): {res.get('error', 'unknown')}")
+        raise ValueError(f"Vault creation failed (HTTP {status})")
 
     # Deliberately no "passphrase" here: credentials live in the user's head or
     # environment, not on disk. sync_push/sync_pull re-resolve it every run.
@@ -1152,7 +1169,7 @@ def sync_push(server_url: Optional[str] = None, passphrase: Optional[str] = None
     if status == 401:
         raise ValueError("Authentication failed: wrong vault passphrase.")
     if status != 200:
-        raise ValueError(f"Vault preflight failed (HTTP {status}): {current.get('error', 'unknown')}")
+        raise ValueError(f"Vault preflight failed (HTTP {status})")
     remote_snapshot = _decrypt_remote_record(current, enc_key, cfg["vault_id"])
     _require_remote_compatible(remote_snapshot, cfg["vault_id"])
 
@@ -1184,7 +1201,7 @@ def sync_push(server_url: Optional[str] = None, passphrase: Optional[str] = None
             "your local ledger has not been overwritten."
         )
     if status not in (200, 201):
-        raise ValueError(f"Vault push failed (HTTP {status}): {res.get('error', 'unknown')}")
+        raise ValueError(f"Vault push failed (HTTP {status})")
 
     cfg["revision"] = res.get("revision", base_revision + 1)
     cfg["synced_fingerprint"] = _snapshot_fingerprint(snapshot)
@@ -1230,7 +1247,7 @@ def sync_pull(
     if status == 401:
         raise ValueError("Authentication failed: wrong vault passphrase.")
     if status != 200:
-        raise ValueError(f"Vault pull failed (HTTP {status}): {res.get('error', 'unknown')}")
+        raise ValueError(f"Vault pull failed (HTTP {status})")
 
     snapshot = _decrypt_remote_record(res, enc_key, cfg["vault_id"])
     # restore_ledger_snapshot validates fully before touching the database and rolls

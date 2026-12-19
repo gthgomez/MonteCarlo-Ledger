@@ -19,7 +19,8 @@ from datetime import date
 from typing import Any, Dict, Optional
 
 from . import scenario as scenario_mod
-from .contract import event_rows, run_scenario
+from .contract import event_rows
+from .guidance import run_decision
 
 
 def build(
@@ -40,7 +41,7 @@ def build(
     built = scenario_mod.build_scenario(
         as_of.isoformat(), horizon_days, include_simulation=include_simulation, read_only=True
     )
-    result = run_scenario(built)
+    result = run_decision(built)
     return {"scenario": built, "result": result, "rows": event_rows(built)}
 
 

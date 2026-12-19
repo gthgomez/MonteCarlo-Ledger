@@ -4,7 +4,7 @@ import React from "react";
 import { cautiousAmountHeading, cautiousAmountShortName, quantilePlainName } from "@/lib/assumptions";
 import { addDaysIso, formatDateLabel } from "@/lib/dates";
 import { formatMoney, formatProbability } from "@/lib/money-format";
-import { formatCautiousSpend } from "@/lib/present";
+import { formatCautiousSpend, spendingCaution } from "@/lib/present";
 import { type ModelOutcome } from "@/lib/scenarios";
 import type { TimelineRow } from "@/contract/engine";
 import { Explain, Notice } from "./ui";
@@ -41,7 +41,7 @@ export function FutureView({
   return (
     <div className="space-y-6">
       {assumptionsChanged && (
-        <Notice tone="warning">These results use settings you changed under Advanced.</Notice>
+        <Notice tone="warning">These estimates use your saved forecast settings.</Notice>
       )}
 
       <section aria-labelledby="future-exact-heading" className="mg-glass overflow-hidden">
@@ -113,6 +113,7 @@ export function FutureView({
               : "Exact schedule stays at or above zero"}
           </p>
 
+          {showGuidance && spendingCaution(outcome) && <Notice tone="warning">{spendingCaution(outcome)}</Notice>}
           {isNonDefaultRank && (
             <Notice tone="warning" title="This is not the cautious P10 amount">
               You selected rank {outcome.quantileNum}/{outcome.quantileDen}. About{" "}
@@ -124,7 +125,7 @@ export function FutureView({
           {showGuidance && (
             <div className="rounded-xl border border-line bg-accent-soft p-3 sm:p-4">
               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">
-                {cautiousAmountHeading(outcome.quantileNum, outcome.quantileDen)}
+                {outcome.caution ? "Modeled margin after reserve" : cautiousAmountHeading(outcome.quantileNum, outcome.quantileDen)}
               </p>
               <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-ink">
                 {outcome.safeSpendCents < 0

@@ -23,17 +23,30 @@ function compareCodePoints(left: string, right: string): number {
 }
 
 /** Canonical same-day order shared by the base scenario and what-if events. */
-export function sortScenarioEvents(events: any[]): void {
+export function sortScenarioEvents(
+  events: any[],
+  comparisonIdentity?: (event: LedgerScenarioEvent) => string
+): void {
   events.sort((left, right) => {
     const byDate = compareCodePoints(String(left.date), String(right.date));
     if (byDate !== 0) return byDate;
     const leftRank = left.type === "income" ? 0 : left.type === "adjustment" ? 2 : 1;
     const rightRank = right.type === "income" ? 0 : right.type === "adjustment" ? 2 : 1;
     if (leftRank !== rightRank) return leftRank - rightRank;
-    const byName = compareCodePoints(String(left.name), String(right.name));
-    if (byName !== 0) return byName;
-    if (left.amount_cents !== right.amount_cents) return left.amount_cents - right.amount_cents;
-    return compareCodePoints(String(left.category ?? ""), String(right.category ?? ""));
+    // Allocate seeded draws by financial characteristics. Equal-sized rows
+    // in the same category have interchangeable distributions but still each
+    // consume their own draw. Negative corrections precede positive ones.
+    if (left.amount_cents !== right.amount_cents) {
+      return leftRank !== 1
+        ? left.amount_cents - right.amount_cents
+        : right.amount_cents - left.amount_cents;
+    }
+    const byCategory = compareCodePoints(String(left.category ?? ""), String(right.category ?? ""));
+    if (byCategory !== 0) return byCategory;
+    // Before a bill edit, assign interchangeable draws by source. Once
+    // one amount changes, its old tie must not depend on a display label.
+    if (comparisonIdentity) return compareCodePoints(comparisonIdentity(left), comparisonIdentity(right));
+    return compareCodePoints(String(left.name), String(right.name));
   });
 }
 

@@ -382,15 +382,22 @@ def _bill_events(as_of: date, window_end: date, read_only: bool) -> List[Dict[st
     return _bill_events_readonly(as_of, window_end) if read_only else _bill_events_rw(as_of, window_end)
 
 
-def canonical_event_order(events: List[Dict[str, Any]]) -> None:
+def canonical_event_order(
+    events: List[Dict[str, Any]], *, scheduled_ids: Optional[set[int]] = None
+) -> None:
     """Sort explicit events by the surface-independent same-day order."""
     events.sort(
         key=lambda event: (
             event["date"],
             0 if event["type"] == "income" else 2 if event["type"] == "adjustment" else 1,
-            event.get("name") or "",
-            event["amount_cents"],
+            # Assign draws by financial attributes. Corrections are fixed and
+            # negative ones precede credits. Names only break equivalent ties.
+            -event["amount_cents"] if event["type"] == "expense" else event["amount_cents"],
             event.get("category") or "",
+            # During delay, the scheduled check stops being interchangeable
+            # with an equal posted deposit. Give it the first matching draw.
+            0 if scheduled_ids and id(event) in scheduled_ids else 1,
+            event.get("name") or "",
         )
     )
 
@@ -430,16 +437,19 @@ def build_scenario(
     # Canonicalize same-day ties by stable, surface-independent fields. The engine's
     # input-order tie-breaker must not depend on SQL/array order: otherwise the same
     # ledger could assign seeded bill/income draws differently on Web/Python.
-    canonical_event_order(events)
+    scheduled_ids = {id(event) for event in scheduled_income}
+    canonical_event_order(events, scheduled_ids=scheduled_ids if paycheck_delay_days else None)
     if paycheck_delay_days is not None:
         if not scheduled_income:
             raise ContractError("NO_INCOME", "no paycheck is scheduled in this window")
         # Follow event identity so a posted transaction with the same fields is
         # never chosen. Keep the original order for ties at the new date.
-        scheduled_ids = {id(event) for event in scheduled_income}
         target = next(event for event in events if id(event) in scheduled_ids)
-        target["date"] = (
-            date.fromisoformat(target["date"]) + timedelta(days=paycheck_delay_days)
+        # Once the paycheck falls outside the horizon, its precise later
+        # date is immaterial. Clamp to avoid overflowing a calendar day.
+        target["date"] = min(
+            window_end,
+            date.fromisoformat(target["date"]) + timedelta(days=min(paycheck_delay_days, horizon_days)),
         ).isoformat()
     starting_balance = ledger["starting_balance_cents"]
     scenario: Dict[str, Any] = {

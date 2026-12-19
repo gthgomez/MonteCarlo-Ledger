@@ -418,6 +418,7 @@ dialog::backdrop {
 }
 
 .workspace-location {
+  container-type: inline-size;
   flex: 1 1 0%;
   gap: 0.5rem;
 }
@@ -430,6 +431,11 @@ dialog::backdrop {
   font-size: 1.0625rem;
   font-weight: 700;
   letter-spacing: -0.03em;
+}
+
+/* Keep the full mark when the name would be reduced to a fragment. */
+@container (max-width: 8.5rem) {
+  .workspace-mobile-name { display: none; }
 }
 
 .workspace-breadcrumb {
@@ -585,8 +591,8 @@ dialog::backdrop {
   z-index: 30;
   inset-inline: 8px;
   bottom: max(8px, env(safe-area-inset-bottom));
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 6px;
   border: 1px solid var(--line);
@@ -602,6 +608,8 @@ dialog::backdrop {
 }
 
 .workspace-mobile-nav button {
+  /* Reflow the dock before enlarged labels break inside a word. */
+  flex: 1 0 2.875rem;
   display: flex;
   flex-flow: column;
   justify-content: center;

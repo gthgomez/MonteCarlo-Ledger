@@ -9,6 +9,11 @@ import { Header } from "@/components/Header";
 import { HomeView, type HomeForecast } from "@/components/HomeView";
 import { MoneyView, type PurchaseToRecord } from "@/components/MoneyView";
 import { PlanView } from "@/components/PlanView";
+import { DataTools } from "@/components/DataTools";
+import { PilotTimer } from "@/components/PilotTimer";
+import { GoalCheck, SafetySetup } from "@/components/DailyTools";
+import { PlanningLab } from "@/components/PlanningLab";
+import { ImportPanel } from "@/components/ImportPanel";
 import { SyncModal, type SettingsRecoveryOutcome } from "@/components/SyncModal";
 import { Notice } from "@/components/ui";
 import { DEFAULT_ASSUMPTIONS, type Assumptions } from "@/lib/assumptions";
@@ -33,6 +38,7 @@ import {
   LEDGER_STORAGE_KEY,
   resolveSettingsReview,
   saveLedgerChange,
+  TRANSFER_STORAGE_KEY,
   type LedgerChangeOptions,
 } from "@/lib/persistence";
 import { readSettingsReview, SETTINGS_REVIEW_STORAGE_KEY } from "@/lib/settings-review";
@@ -41,6 +47,7 @@ import {
   buildInsights,
   categoryOverages,
   describePosition,
+  spendingCaution,
   slicePlan,
   spendingDeltaNote,
   spendingGuidanceIssue,
@@ -48,7 +55,7 @@ import {
   spendingThisMonth,
   transactionSumCents,
 } from "@/lib/present";
-import { evaluateLedger } from "@/lib/scenarios";
+import { evaluateLedger, planningMarginCents } from "@/lib/scenarios";
 import { SECTION_LABEL, SECTION_QUESTION, sectionFromHash, type Section } from "@/lib/sections";
 import { PersistenceResult, VAULT_ID_STORAGE_KEY } from "@/lib/sync-state";
 import { SAMPLE_LEDGER_STATE, type LedgerState } from "@/lib/types";
@@ -158,6 +165,7 @@ function writeDemoMarker(active: boolean): void {
 
 export default function Home() {
   const [state, setState] = useState<LedgerState>(SAMPLE_LEDGER_STATE);
+  const [undo, setUndo] = useState<{before: LedgerState; after: LedgerState}>();
   const [usingDemo, setUsingDemo] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveWarning, setSaveWarning] = useState<string | null>(null);
@@ -182,6 +190,7 @@ export default function Home() {
   const [ledgerFreshness, setLedgerFreshness] = useState<LedgerFreshness>("current");
   const rollbackUnverifiedRef = useRef(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [vaultGeneration, setVaultGeneration] = useState(0);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [currentVaultId, setCurrentVaultId] = useState<string | undefined>();
   const [section, setSection] = useState<Section>("home");
@@ -559,6 +568,7 @@ export default function Home() {
     const raw = JSON.stringify(nextState);
     displayedRawRef.current = raw;
     setStoredRaw(raw);
+    setUndo(undefined);
     setState(nextState);
     setUsingDemo(demo);
     writeDemoMarker(demo);
@@ -602,10 +612,23 @@ export default function Home() {
     }
   }
 
-  async function handleUpdateState(nextState: LedgerState): Promise<PersistenceResult> {
+  function confirmTransferRemoval() {
+    try {
+      const raw = localStorage.getItem(TRANSFER_STORAGE_KEY);
+      if (raw === null || window.confirm("Replacing the ledger removes this browser’s separate transfer journal. Export it from Money first. Continue?")) return raw;
+    } catch {
+      setSaveWarning("Cannot check your transfer journal. Reload before replacing your ledger.");
+    }
+    return undefined;
+  }
+
+  async function handleUpdateState(nextState: LedgerState, starter = false): Promise<PersistenceResult> {
     const saved = await runLedgerWrite(async () => {
       setSaveWarning(null);
-      const result = await saveLedgerChange(nextState, { expectedRaw: storedRaw });
+      const expectedTransfers = starter ? confirmTransferRemoval() : null;
+      if (expectedTransfers === undefined) return { ok: false, error: "Replacement cancelled." };
+      const result = await saveLedgerChange(nextState, { expectedRaw: storedRaw,
+        ...(starter ? {settingsReview: {action:"clear" as const}, expectedTransfers} : {}) });
       // Editing sample rows does not turn them into the person's finances. The
       // demo marker and label stay until an explicit replacement/onboarding.
       if (result.ok) showSavedLedger(nextState, usingDemo);
@@ -623,26 +646,40 @@ export default function Home() {
     if (rollbackUnverifiedRef.current) return { ok: false, error: LEDGER_RECOVERY_REQUIRED };
     if (settingsWriteInFlightRef.current) return { ok: false, error: SETTINGS_SAVE_BUSY };
     if (writeInFlightRef.current) return { ok: false, error: BUSY_SAVE_MESSAGE };
-    if (failedDraftKeysRef.current.size > 0 && !window.confirm(REPLACEMENT_DISCARD_DRAFT_MESSAGE)) {
+    const confirmPlain = !options.vaultId && !options.settingsReview &&
+      (!usingDemo || storedRaw !== null || currentVaultId || settingsRecoveryMissing || hasSavedDecisionSettings);
+    const warnings = [
+      failedDraftKeysRef.current.size > 0 ? REPLACEMENT_DISCARD_DRAFT_MESSAGE : "",
+      confirmPlain ? `Replace this ledger and disconnect its vault? Keep the vault ID, password and a backup first. This plain file has no settings. Use this browser’s ${assumptions.horizonDays}-day forecast, ${formatMoney(assumptions.reserveCents)} reserve, risk settings and budget targets for the replacement?` : "",
+    ].filter(Boolean);
+    if (warnings.length && !window.confirm(warnings.join("\n\n"))) {
       return { ok: false, error: REPLACEMENT_CANCELLED_MESSAGE };
     }
     return runLedgerWrite(async () => {
+      const expectedTransfers = confirmTransferRemoval();
+      if (expectedTransfers === undefined) return { ok: false, error: "Replacement cancelled." };
       const saved = await saveLedgerChange(nextState, {
-        ...options,
+        ...options, expectedTransfers,
         requireLock: true,
         // A vault restore supplies its required guard. A local file import has no
         // vault relationship, so it clears a guard from the ledger it replaces.
         settingsReview: options.settingsReview
-          ?? (options.vaultId ? undefined : { action: "clear" }),
+          ?? (options.vaultId ? undefined : { action: "clear", localFile: true }),
       });
       if (saved.ok) {
         showReplacedLedger(nextState);
         if (options.vaultId) {
           setCurrentVaultId(options.vaultId);
         } else {
-          setSettingsReviewToken(null);
-          setSettingsReviewRaw(null);
-          setSettingsRecovery({ status: "none" });
+          setCurrentVaultId(undefined);
+          if (options.settingsReview?.action === "require" && options.settingsReview.localFile) {
+            receiveSettingsRecovery({ status: "missing", reviewToken: options.settingsReview.token,
+              message: "Checking settings from the backup before showing guidance." });
+          } else {
+            setSettingsReviewToken(null);
+            setSettingsReviewRaw(null);
+            setSettingsRecovery({ status: "none" });
+          }
         }
       }
       return saved;
@@ -836,8 +873,11 @@ export default function Home() {
       return;
     }
     if (!confirm(DEMO_RESET_MESSAGE)) return;
+    const expectedTransfers = confirmTransferRemoval();
+    if (expectedTransfers === undefined) return;
     await runLedgerWrite(async () => {
       const result = await saveLedgerChange(SAMPLE_LEDGER_STATE, {
+        expectedTransfers,
         expectedRaw: storedRaw,
         requireLock: true,
         settingsReview: { action: "clear" },
@@ -878,6 +918,7 @@ export default function Home() {
       return { ok: false, error: result.error };
     }
     const saved = await handleUpdateState(result.state);
+    if (saved.ok && section === "money" && draftKey !== "import") setUndo({before: state, after: result.state});
     recordDraftOutcome(draftKey, !saved.ok);
     return saved;
   }
@@ -1111,6 +1152,7 @@ export default function Home() {
     // 30-day preview must never make a 90-day conclusion say "nothing scheduled".
     const fullSlice = slicePlan(rows, asOf, assumptions.horizonDays, outcome.startingBalanceCents);
     const safeSpendCents = showGuidance ? outcome.safeSpendCents : null;
+    const warning = spendingCaution(outcome);
     const copy = describePosition({
       recordedBalanceCents: outcome.startingBalanceCents,
       scheduledIncomeCents: fullSlice.scheduledIncomeCents,
@@ -1118,7 +1160,7 @@ export default function Home() {
       netAdjustmentCents: fullSlice.netAdjustmentCents,
       plannedEndingCents: fullSlice.plannedEndingCents,
       windowDays: assumptions.horizonDays,
-      safeSpendCents,
+      safeSpendCents: warning && safeSpendCents !== null && safeSpendCents >= 0 ? null : safeSpendCents,
       reserveCents: outcome.reserveCents,
       quantileNum: outcome.quantileNum,
       quantileDen: outcome.quantileDen,
@@ -1154,6 +1196,8 @@ export default function Home() {
     });
     homeForecast = {
       copy,
+      warning,
+      planningMargin: planningMarginCents(outcome),
       nextPayday: rows.find((row) => row.source?.kind === "scheduled-income") ?? null,
       startingBalanceCents: outcome.startingBalanceCents,
       safeSpendCents,
@@ -1293,7 +1337,7 @@ export default function Home() {
                 if (!usingDemo) {
                   return { ok: false, error: "A ledger already exists here. Add new entries in Money or Bills without replacing it." };
                 }
-                const saved = await handleUpdateState(nextState);
+                const saved = await handleUpdateState(nextState, true);
                 if (saved.ok) {
                   // The starter ledger replaces the sample; only now is this the
                   // person's own plan and no longer demo data.
@@ -1305,8 +1349,20 @@ export default function Home() {
               }}
             />
           )}
+          {section === "home" && !usingDemo && forecast && (
+            <SafetySetup current={assumptions} save={handleApplyAssumptions} busy={savesPending} />
+          )}
+          {section === "money" && undo?.after === state && ledgerFreshness === "current" && (
+            <button type="button" className="min-h-11 rounded-lg border border-line bg-surface px-4 font-semibold"
+              disabled={savesPending} onClick={() => {
+                if (window.confirm("Undo the last Money change, including any linked schedule changes?")) {
+                  void handleUpdateState({...undo.before, updated_at: new Date().toISOString()});
+                }
+              }}>Undo last Money change</button>
+          )}
           {section === "money" && (
             <MoneyView
+              transferLedgerRaw={!usingDemo && ledgerFreshness === "current" ? storedRaw : null}
               state={state}
               asOf={asOf}
               startingBalanceCents={forecast?.outcome.startingBalanceCents ?? cashDuringReview}
@@ -1316,6 +1372,9 @@ export default function Home() {
               purchaseToRecord={purchaseToRecord}
               activitySearch={activitySearch}
             />
+          )}
+          {section === "money" && !usingDemo && ledgerFreshness === "current" && (
+            <ImportPanel onDiscardDraft={discardFailedDraft} state={state} asOf={asOf} saving={savesPending} onEdit={onEdit} />
           )}
           {section === "budget" && (
             <BudgetView
@@ -1328,6 +1387,9 @@ export default function Home() {
               onOpenMoney={() => navigate("money")}
               onOpenBills={() => navigate("bills")}
             />
+          )}
+          {section === "budget" && (
+            <GoalCheck room={showGuidance && forecast ? planningMarginCents(forecast.outcome) : null} />
           )}
           {section === "bills" && (
             <fieldset disabled={savesPending} className="m-0 min-w-0 w-full border-0 p-0">
@@ -1359,6 +1421,9 @@ export default function Home() {
               }
             />
           )}
+          {section === "plan" && process.env.NEXT_PUBLIC_PLANNING_LAB === "demo" && usingDemo && showGuidance && !savesPending && (
+            <PlanningLab key={`${state.updated_at}-${asOf}-${assumptions.reserveCents}`} state={state} asOf={asOf} reserve={assumptions.reserveCents} />
+          )}
           {section === "future" && forecast && (
             <FutureView asOf={asOf} outcome={forecast.outcome} rows={forecast.rows} showGuidance={showGuidance} assumptionsChanged={assumptionsChanged} />
           )}
@@ -1373,13 +1438,20 @@ export default function Home() {
               saving={savesPending}
             />
           )}
+          {section === "advanced" && (
+            <DataTools busy={savesPending || isSyncModalOpen} review={settingsRecoveryMissing} forget={()=>{
+              setCurrentVaultId(undefined);
+              setVaultGeneration(value=>value+1);
+            }} />
+          )}
+          <PilotTimer hasResult={section === "home" && showGuidance && !!forecast} />
         </React.Fragment>
         </div>
       </main>
       <footer className="workspace-footer">
         <p>MonteCarlo keeps this plan in your browser. Sync is optional. Forecasts are estimates, not guarantees.</p>
       </footer>
-      <SyncModal
+      <SyncModal key={vaultGeneration}
         isOpen={isSyncModalOpen}
         recoveryRequired={ledgerFreshness === "indeterminate"}
         onClose={() => setIsSyncModalOpen(false)}
@@ -1388,7 +1460,7 @@ export default function Home() {
         onApplyState={handleApplyState}
         currentVaultId={currentVaultId}
         usingDemo={usingDemo}
-        settingsProfile={portableSettings}
+        settingsProfile={ledgerFreshness === "current" ? portableSettings : null}
         settingsReviewRequired={settingsRecoveryMissing}
         hasSavedDecisionSettings={hasSavedDecisionSettings}
         onApplyRecoveredSettings={handleApplyRecoveredSettings}

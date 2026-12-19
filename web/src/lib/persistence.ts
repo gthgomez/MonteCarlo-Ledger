@@ -19,6 +19,7 @@ import {
   type SettingsReviewResolution,
 } from "./settings-review";
 
+export const TRANSFER_STORAGE_KEY = "montecarlo_transfers_v1";
 export const LEDGER_STORAGE_KEY = "montecarlo_ledger_state_v2";
 
 /**
@@ -30,8 +31,8 @@ export const LEDGER_LOCK_NAME = "montecarlo-ledger-write";
 
 /** A vault restore must add a guard; a local replacement must clear one. */
 export type SettingsReviewChange =
-  | { action: "require"; token: string; reason: SettingsReviewReason }
-  | { action: "clear" };
+  | { action: "require"; localFile?: true; token: string; reason: SettingsReviewReason }
+  | { action: "clear"; localFile?: true };
 
 export interface SettingsReviewApplyResult {
   ok: boolean;
@@ -56,6 +57,8 @@ export interface LedgerChangeOptions {
   signal?: AbortSignal;
   /** Restores/imports must fail closed when the Web Locks API is unavailable. */
   requireLock?: boolean;
+  /** Exact transfer journal authorized for removal during replacement. */
+  expectedTransfers?: string | null;
   /**
    * Vault restores pass a required guard so the ledger and its review state are
    * one recoverable bundle. Imports/demo resets clear the previous guard.
@@ -131,7 +134,7 @@ export function applyLedgerBundle(
       reviewPrevious = storage.getItem(SETTINGS_REVIEW_STORAGE_KEY);
       previous.push([SETTINGS_REVIEW_STORAGE_KEY, reviewPrevious]);
     }
-    previous.push([ledgerKey, storage.getItem(ledgerKey)]);
+    const previousLedger = storage.getItem(ledgerKey);
     if (vaultId) {
       previous.push([VAULT_ID_STORAGE_KEY, storage.getItem(VAULT_ID_STORAGE_KEY)]);
       if (syncRevision !== undefined) {
@@ -141,12 +144,13 @@ export function applyLedgerBundle(
     if (settingsReview) {
       if (settingsReview.action === "require") {
         reviewChanged = true;
-        if (!vaultId || syncRevision === undefined) {
+        if (settingsReview.localFile ? (vaultId || syncRevision !== undefined) : (!vaultId || syncRevision === undefined)) {
           throw new Error("a vault restore must identify its revision before requiring a review");
         }
         reviewGuard = {
-          vaultId,
-          ledgerRevision: syncRevision,
+          // The guard is local metadata only. Never create cloud ancestry for a file.
+          vaultId: vaultId ?? "local-file",
+          ledgerRevision: syncRevision ?? 1,
           token: settingsReview.token,
           reason: settingsReview.reason,
           recordedAt: new Date().toISOString(),
@@ -158,6 +162,24 @@ export function applyLedgerBundle(
       // A "clear" happens only after the replacement ledger is verified. If this
       // process is interrupted, the old guarded ledger still has its old guard.
     }
+    if (settingsReview) {
+      const transfers = storage.getItem(TRANSFER_STORAGE_KEY);
+      if (transfers !== null) {
+        previous.push([TRANSFER_STORAGE_KEY, transfers]);
+        storage.removeItem(TRANSFER_STORAGE_KEY);
+        if (storage.getItem(TRANSFER_STORAGE_KEY) !== null) throw new Error("Cannot clear previous transfers");
+      }
+    }
+    if (settingsReview?.localFile) {
+      // Detach before replacement. Keep per-vault ancestry so manual reconnection
+      // still requires the normal revision comparison.
+      previous.push([VAULT_ID_STORAGE_KEY, storage.getItem(VAULT_ID_STORAGE_KEY)]);
+      storage.removeItem(VAULT_ID_STORAGE_KEY);
+      if (storage.getItem(VAULT_ID_STORAGE_KEY) !== null) throw new Error("Cannot disconnect the previous vault");
+    }
+    // Restore the old ledger first on rollback so its replacement cannot
+    // consume the storage needed to recover the journal and vault metadata.
+    previous.push([ledgerKey, previousLedger]);
     storage.setItem(ledgerKey, serialized);
     if (storage.getItem(ledgerKey) !== serialized) {
       throw new Error("the stored ledger did not match the change");
@@ -300,6 +322,12 @@ function saveIfStillCurrent(
   if (options.signal?.aborted) return cancelledResult();
   if (durable.raw !== options.expectedRaw) {
     return { ok: false, error: CHANGED };
+  }
+  if (options.settingsReview) {
+    const transfers = readDurableRaw(storage, TRANSFER_STORAGE_KEY);
+    if (!transfers.ok || transfers.raw !== (options.expectedTransfers ?? null)) {
+      return { ok: false, error: "Check local transfer records before replacing this ledger." };
+    }
   }
   if (options.vaultId && options.syncRevision !== undefined) {
     const latest = readSyncRecord(options.vaultId, storage);

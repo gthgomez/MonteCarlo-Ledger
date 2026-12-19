@@ -96,6 +96,33 @@ def handle_manage_payments():
         print("\n(Cancelled)")
 
 
+def _undo_payment():
+    settlements = db_manager.list_settlements()
+    if not settlements:
+        print("No linked payments to undo.")
+        return
+    for index, row in enumerate(settlements, 1):
+        print(
+            f"{index}. {row['name']} (bill #{row['payment_id']}) due {row['due_date']} "
+            f"— debit #{row['transaction_id']} {format_currency(row['amount'])} on {row['date']}"
+        )
+    choice = prompt_user("Which payment was entered by mistake?", "int")
+    if not 1 <= choice <= len(settlements):
+        return
+    row = settlements[choice - 1]
+    if input(
+        f"Remove debit #{row['transaction_id']} and reopen this bill? "
+        "Use only for a mistaken entry, never for a refund. (y/n): "
+    ).lower() != "y":
+        return
+    try:
+        db_manager.undo_occurrence_payment(row)
+    except ValueError as exc:
+        cprint(f"Payment unchanged. {exc}", Theme.YELLOW)
+    else:
+        cprint("Payment removed and bill reopened.", Theme.GREEN)
+
+
 def manage_payments_menu():
     editable_recurrences = {"Monthly", "Weekly", "Bi-weekly", "One-time"}
     while True:
@@ -133,6 +160,7 @@ def manage_payments_menu():
             print("\n1. Edit Payment")
             print("2. Delete Payment")
             print("3. Back")
+            print("4. Undo a mistaken payment")
             choice = input("\nChoice: ").strip()
             if choice == "1":
                 idx = prompt_user("Enter number to edit", "int")
@@ -184,6 +212,9 @@ def manage_payments_menu():
                         else:
                             cprint(" Deleted.", Theme.DIM)
                         wait_for_user()
+            elif choice == "4":
+                _undo_payment()
+                wait_for_user()
             elif choice == "3":
                 break
             else:

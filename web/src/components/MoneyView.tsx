@@ -18,6 +18,7 @@ import { nextIncomeDate } from "@/lib/scenario-builder";
 import { type PersistenceResult } from "@/lib/sync-state";
 import { type IncomeItem, type LedgerState } from "@/lib/types";
 import { MoneyActivity } from "./MoneyActivity";
+import { TransferJournal } from "./TransferJournal";
 import { Button, Explain, fieldClass, Notice, Panel } from "./ui";
 
 const RECONCILE_UNAVAILABLE_MESSAGE =
@@ -51,6 +52,7 @@ export function MoneyView({
   saving,
   purchaseToRecord,
   activitySearch,
+  transferLedgerRaw,
 }: {
   state: LedgerState;
   asOf: string;
@@ -60,6 +62,7 @@ export function MoneyView({
   saving: boolean;
   purchaseToRecord?: PurchaseToRecord;
   activitySearch?: { text: string; request: number };
+  transferLedgerRaw?: string | null;
 }) {
   const [kind, setKind] = useState<"Expense" | "Income">("Expense");
   const [amount, setAmount] = useState(() =>
@@ -499,6 +502,8 @@ export function MoneyView({
           <p className="text-sm text-muted sm:col-span-2 empty:hidden" role="status">{recordNotice}</p>
         </form>
       </Panel>
+
+      {transferLedgerRaw && <TransferJournal ledger={transferLedgerRaw} asOf={asOf} />}
 
       <MoneyActivity
         key={activitySearch?.request}

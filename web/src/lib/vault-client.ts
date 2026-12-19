@@ -53,23 +53,15 @@ export interface VaultMetadata {
   revision: number;
 }
 
-async function readError(res: Response): Promise<string> {
-  try {
-    const data = await res.json();
-    return typeof data?.error === "string" ? data.error : `HTTP_${res.status}`;
-  } catch {
-    return `HTTP_${res.status}`;
-  }
-}
-
 export async function fetchMetadata(vaultId: string): Promise<VaultMetadata | null> {
   const res = await fetch(`/api/vault/${encodeURIComponent(vaultId)}/metadata`, {
+    redirect: "error",
     method: "GET",
     cache: "no-store",
   });
   if (res.status === 404) return null;
   if (!res.ok) {
-    throw new Error(`Vault metadata unavailable (${await readError(res)})`);
+    throw new Error(`Vault metadata unavailable (HTTP ${res.status})`);
   }
   const data = await res.json();
   return { kdf_salt_b64: data.kdf_salt_b64, revision: data.revision };
@@ -205,6 +197,7 @@ export async function pushVault(
     const keys = await deriveVaultKeys(passphrase);
     const encrypted = await encryptVault(plaintext, keys.encKey);
     const res = await fetch("/api/vault", {
+      redirect: "error",
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -222,7 +215,7 @@ export async function pushVault(
       );
     }
     if (!res.ok) {
-      throw new Error(`Failed to create vault (${await readError(res)})`);
+      throw new Error(`Failed to create vault (HTTP ${res.status})`);
     }
     const data = await res.json();
     const revision = Number(data.revision ?? 1);
@@ -242,6 +235,7 @@ export async function pushVault(
   const keys = await deriveVaultKeys(passphrase, metadata!.kdf_salt_b64);
   const encrypted = await encryptVault(plaintext, keys.encKey);
   const res = await fetch(`/api/vault/${encodeURIComponent(vaultId)}`, {
+    redirect: "error",
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -262,7 +256,7 @@ export async function pushVault(
     );
   }
   if (!res.ok) {
-    throw new Error(`Failed to push to vault (${await readError(res)})`);
+    throw new Error(`Failed to push to vault (HTTP ${res.status})`);
   }
   const data = await res.json();
   const revision = Number(data.revision ?? plan.expectedRevision + 1);
@@ -303,13 +297,14 @@ export async function pullVault(
 
   const keys = await deriveVaultKeys(passphrase, metadata.kdf_salt_b64);
   const res = await fetch(`/api/vault/${encodeURIComponent(vaultId)}`, {
+    redirect: "error",
     method: "GET",
     headers: { Authorization: `Bearer ${keys.authToken}` },
     cache: "no-store",
   });
   if (res.status === 401) throw new VaultAuthError();
   if (!res.ok) {
-    throw new Error(`Failed to pull from vault (${await readError(res)})`);
+    throw new Error(`Failed to pull from vault (HTTP ${res.status})`);
   }
   const data = await res.json();
   const plaintext = await decryptVault(data.ciphertext_b64, data.nonce_b64, keys.encKey);

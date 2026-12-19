@@ -151,6 +151,7 @@ def _dispatch(args) -> int:
         r = result["risk"]
         f = result["forecast"]
         _emit(result, args.json, [
+            result["guidance"]["message"],
             f"Projected low point: {_format_money(f['minimum_balance_cents'])} on {f['minimum_balance_date']}",
             f"Minimum balance P10: {_format_money(r['minimum_balance_p10_cents'])}",
             f"Overdraft chance:    {r['negative_balance_probability_ppm'] / 10000:.2f}%",
@@ -165,8 +166,9 @@ def _dispatch(args) -> int:
         })
         r = result["risk"]
         _emit(result, args.json, [
+            result["guidance"]["message"],
             f"Projected low point: {_format_money(r['projected_low_point_cents'])}",
-            f"Safe to spend:       {_format_money(r['safe_to_spend_cents'])}",
+            f"Estimated margin:    {_format_money(r['safe_to_spend_cents'])}",
         ])
         return 0
 
@@ -177,6 +179,7 @@ def _dispatch(args) -> int:
         )
         change = result["change"]
         _emit(result, args.json, [
+            result["guidance"]["with_purchase"]["message"],
             f"Purchase:            {_format_money(-abs(args.amount_cents))} on {args.date}",
             f"Overdraft chance:    baseline {result['baseline']['risk']['negative_balance_probability_ppm']/10000:.2f}%"
             f" -> {result['with_purchase']['risk']['negative_balance_probability_ppm']/10000:.2f}%"
@@ -192,6 +195,7 @@ def _dispatch(args) -> int:
         )
         change = result["change"]
         _emit(result, args.json, [
+            result["guidance"]["delayed"]["message"],
             f"Paycheck delay:      {args.delay_days} days",
             f"Minimum P10:         {_format_money(result['baseline']['risk']['minimum_balance_p10_cents'])}"
             f" -> {_format_money(result['delayed']['risk']['minimum_balance_p10_cents'])}",
@@ -204,10 +208,11 @@ def _dispatch(args) -> int:
             args.as_of, args.horizon, {"seed": args.seed, "runs": args.runs}
         )
         _emit(result, args.json, [
+            result["guidance"]["message"],
             f"Projected low point: {_format_money(result['projected_low_point_cents'])} on {result['projected_low_point_date']}",
             f"First negative date: {result['first_negative_date'] or 'never'}",
             f"Overdraft chance:    {result['negative_balance_probability_ppm'] / 10000:.2f}%",
-            f"Safe to spend:       {_format_money(result['safe_to_spend_cents'])}",
+            f"Estimated margin:    {_format_money(result['safe_to_spend_cents'])}",
         ])
         return 0
 

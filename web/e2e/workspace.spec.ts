@@ -275,6 +275,13 @@ test("mobile navigation stays tappable at 200% text size", async ({ browser, bas
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      const dock = page.getByRole("navigation", { name: "Primary sections" });
+      await expect(dock.locator("button span")).toHaveCount(5);
+      expect(await dock.locator("button span").evaluateAll(labels => labels.every(label => {
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        return range.getClientRects().length === 1 && label.scrollWidth <= label.clientWidth;
+      }))).toBe(true);
       for (const section of ["Future", "Advanced", "Home", "Money", "Bills", "Budget", "Plan"]) {
         await tapSection(page, section);
         await expect(page.getByRole("heading", { name: section, level: 1, exact: true })).toBeVisible();

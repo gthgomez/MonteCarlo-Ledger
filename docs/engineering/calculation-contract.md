@@ -52,11 +52,31 @@ CLI/API `risk` / `safe-to-spend` / `overdraft` commands.
 
 ## Same-day adapter order
 
-Web and Python adapters sort explicit events by date, type (income, expense, adjustment), name using
-Unicode code-point order, signed cents, and category before handing them to the contract. The engine
-keeps its documented input-order tie-breaker, but both adapters provide the same stable,
-locale-independent input order. This prevents the same ledger from assigning seeded bill or income
-draws differently on the two surfaces. A presentation label is never written into an event category.
+Ledger adapters on Web, Python and Android sort by date and type (income, expense,
+adjustment). Expenses use descending signed cents. Income and adjustments use
+ascending signed cents, so debits precede credits. Compare category and then
+name by Unicode code point. Only financially interchangeable ties reach name.
+Each varying duplicate consumes its own draw. The raw input-order contract and
+explicit sequence overrides remain intact. Fixing a proposed purchase skips
+only its draw. Delay comparisons consume draws in original order even when
+a check moves past the horizon. The Python comparison adapter uses a
+separate SplitMix64 stream (seed XOR 2^63) for new variable events. An
+actual ledger edit may still shift the stream.
+
+## Sampling uncertainty
+
+For independent paths, the two-sided Dvoretzky–Kiefer–Wolfowitz bound gives
+a 95% CDF band of width ±sqrt(log(40)/(2n)). At 500 paths and q=0.1 the
+lower quantile bound uses order statistic 20 instead of 50. Withhold positive
+language for variable models if fewer than 30 paths ran, the lower rank does not exist, or the
+lower bound or the scheduled minimum is at or below the reserve. This bound
+addresses sampling alone. Structurally fixed models have no sampling error. It cannot validate the assumptions or missing data.
+
+Python decision responses add a guidance block with the reserve, lower low
+in cents (null for a missing rank), probability of falling strictly below the
+reserve in ppm, and a plain-language warning. Comparison guidance is keyed by side outside contract results. The raw contract is unchanged.
+Run `python scripts/check_sampling.py` to replay 100 seeds. The exact
+independent convolution lives in `tests/test_sampling_stability.py`.
 
 ## Hypothetical outflows
 
@@ -102,7 +122,7 @@ labelled as guidance, never as canonical financial truth.
 
 - `master` is the intentional current default branch of this repository.
 - Package version (`pyproject.toml`, currently `0.1.0`) and API contract version
-  (`monte_carlo_ledger/api.py`, currently `2.0.0`) are independent domains. See the
+  (`monte_carlo_ledger/api.py`, currently `2.1.0`) are independent domains. See the
   [Versioning section of the README](../../README.md#versioning).
 
 ## Maintenance rule
@@ -110,3 +130,45 @@ labelled as guidance, never as canonical financial truth.
 Any change that alters the meaning of these outputs (percentile convention, horizon semantics,
 event ordering, probability units) must update the contract under `/contracts` and this document in
 the same change.
+
+## Historical scoring protocol
+
+Run `python scripts/calibrate.py` for synthetic punctual and delayed pay.
+The exercise uses the first seven days of January, February and March
+2027. One forecast spans each week. Daily forecasts refresh at each open.
+There is no fitting step. The independent comparator adds scheduled cents
+income first and includes opening cash. The variable model uses 500 paths,
+seed 42, ±10% variation on checks and payments, no surprises and a $50 reserve.
+
+Run `python scripts/calibrate.py --study <local-file>` on a separately
+consented, minimized archive only after verifying its provenance. Keep the
+file outside source control. An example with a single synthetic issue follows.
+
+```json
+{
+  "evidence": "synthetic",
+  "horizon_days": 1,
+  "origins": ["2027-01-01"],
+  "snapshots": {
+    "2027-01-01": {
+      "known_on": "2026-12-31",
+      "opening_cents": 10000,
+      "schedule": [{"day": "2027-01-01", "cents": -1000}]
+    }
+  },
+  "daily_lows": {"2027-01-01": 3000}
+}
+```
+
+Freeze dates and forecasts before observing results. Use each issue's prior
+closing cash and only pay and expenses known by that close. Keep one
+evidence type per file (`synthetic` or `consented`). The program cannot
+verify consent or detect falsely backdated data. Use complete, nonoverlapping
+one-day or seven-day windows. Include each opening in the realized daily low.
+Score the minimum of those lows over the window. Mean absolute error compares
+the forecast median with that minimum in cents. Coverage counts observations
+inside inclusive P10–P90. False reassurance counts realized reserve breaches
+when P10 strictly exceeded reserve. Brier is mean squared error on the
+probability of falling strictly below reserve. Ratios remain exact fractions.
+These controls test the scoring procedure. They do not establish accuracy
+for customers.

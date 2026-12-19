@@ -675,6 +675,10 @@ test.describe("uncertain replacement recovery", () => {
     );
 
     await openImportTab(page);
+    page.once("dialog", async dialog => {
+      expect(dialog.message()).toContain("This plain file has no settings");
+      await dialog.accept();
+    });
     await page.locator('input[type="file"]').setInputFiles({
       name: "uncertain-import.json",
       mimeType: "application/json",

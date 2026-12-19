@@ -14,7 +14,9 @@ import {
   readSyncRecord,
 } from "../sync-state";
 import { deriveVaultKeys, encryptVault } from "../crypto";
-import { LEDGER_LOCK_NAME, LEDGER_STORAGE_KEY } from "../persistence";
+import { deleteCashTransaction, markBillOccurrencePaid, moveBillOccurrence } from "../ledger-edits";
+import { projectBillPayments } from "../scenario-builder";
+import { applyLedgerBundle, LEDGER_LOCK_NAME, LEDGER_STORAGE_KEY } from "../persistence";
 import { SAMPLE_LEDGER_STATE, LedgerState } from "../types";
 
 class FakeStorage implements SyncStorage {
@@ -536,5 +538,89 @@ test("a push does not attach its vault id after another tab replaced the ledger"
     // The tab that changed the ledger keeps its own unsynchronized selection state.
     assert.equal(storage.getItem(VAULT_ID_STORAGE_KEY), null);
     assert.equal(server.vaults.get(vaultId)?.revision, 1);
+  });
+});
+
+for (const due of ["2027-03-10", "2027-03-14"]) {
+  test(`March rent due ${due} survives reload and two encrypted syncs, then reverses once`, async () => {
+    await withServer(async () => {
+      const slot = "2027-03-10";
+      let state: LedgerState = {
+        version: "2.3", updated_at: "2027-03-01T00:00:00Z", current_balance_cents: 50_000,
+        payments: ["a", "b"].map(id => ({
+          id, name: "Rent", amount_cents: 10_000, recurrence: "Monthly", due_day: 10, due_date: slot,
+        })),
+        incomes: [], bill_occurrences: [], liabilities: [],
+        transactions: [{ id: "cash", amount_cents: 50_000, date: "2027-03-01", type: "Adjustment" }],
+      };
+      if (due !== slot) {
+        const moved = moveBillOccurrence(state, "a", slot, due);
+        assert.ok(moved.ok);
+        state = moved.state;
+      }
+      const paid = markBillOccurrencePaid(state, "a", slot, "2027-03-01");
+      assert.ok(paid.ok);
+      const device = new FakeStorage();
+      const reload = (): LedgerState => JSON.parse(device.getItem(LEDGER_STORAGE_KEY)!);
+      const schedule = (ledger: LedgerState) =>
+        projectBillPayments(ledger, "2027-03-01", "2027-05-01").slots
+          .map(s => [s.payment.id, s.dueDate]).sort();
+      assert.ok(applyLedgerBundle(paid.state, undefined, undefined, device).ok);
+      state = reload();
+      for (const revision of [1, 2]) {
+        const vault = "march-rent";
+        const pass = "synthetic-only";
+        const repeated = markBillOccurrencePaid(state, "a", slot, "2027-03-01");
+        assert.ok(repeated.ok);
+        assert.deepEqual(repeated.state, state);
+        await pushVault(vault, pass, state, { storage: device });
+        const pulled = await pullVault(vault, pass, state, { storage: device });
+        assert.equal(pulled.revision, revision);
+        assert.ok(applyLedgerBundle(pulled.state, vault, pulled.revision, device).ok);
+        state = reload();
+        assert.deepEqual(state.transactions.map(t => t.amount_cents), [50_000, -10_000]);
+        assert.equal(state.current_balance_cents, 40_000);
+        assert.deepEqual(schedule(state), [["a", "2027-04-10"], ["b", slot], ["b", "2027-04-10"]]);
+      }
+      const id = state.transactions[1].id!;
+      const undone = deleteCashTransaction(state, id);
+      assert.ok(undone.ok);
+      assert.equal(undone.state.current_balance_cents, 50_000);
+      assert.deepEqual(schedule(undone.state), [["a", due], ["a", "2027-04-10"], ["b", slot], ["b", "2027-04-10"]]);
+      assert.equal(deleteCashTransaction(undone.state, id).ok, false);
+    });
+  });
+}
+
+test("vault requests reject redirects, limit upload fields and redact unexpected server text", async () => {
+  await withServer(async server => {
+    const passphrase = "fixture-only passphrase";
+    const storage = new FakeStorage();
+    const ledger = mutateState(0);
+    ledger.transactions[2].description = "Fixture merchant 837";
+    const requests: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      assert.equal(init?.redirect, "error");
+      requests.push(String(init?.method));
+      assert.match(String(input), /^\/api\/vault(\/|$)/);
+      if (init?.body) {
+        const raw = String(init.body);
+        const fields = Object.keys(JSON.parse(raw)).sort();
+        const common = ["ciphertext_b64", "kdf_salt_b64", "nonce_b64"];
+        const extra = init.method === "POST" ? ["auth_token", "vault_id"] : ["expected_revision"];
+        assert.deepEqual(fields, [...common, ...extra].sort());
+        assert.equal(raw.includes("Fixture merchant 837"), false);
+        assert.equal(raw.includes(passphrase), false);
+      }
+      return server.fetchImpl(input, init);
+    };
+    await pushVault("isolated", passphrase, ledger, { storage });
+    await pushVault("isolated", passphrase, ledger, { storage });
+    assert.deepEqual(requests, ["GET","POST","GET","PUT"]);
+    const restored = await pullVault("isolated", passphrase, undefined, { storage: new FakeStorage() });
+    assert.deepEqual(restored.state, ledger);
+    globalThis.fetch = async () => Response.json({ error: "private fixture" }, { status: 503 });
+    await assert.rejects(pushVault("isolated", passphrase, ledger, { storage }),
+      {message: "Vault metadata unavailable (HTTP 503)"});
   });
 });

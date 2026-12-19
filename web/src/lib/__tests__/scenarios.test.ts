@@ -11,7 +11,10 @@ import {
   evaluateLedger,
   evaluateMonthlySetAside,
   evaluatePurchase,
+  samplingFloor,
+  planningMarginCents,
 } from "../scenarios";
+import { spendingCaution } from "../present";
 import { LedgerState, SAMPLE_LEDGER_STATE } from "../types";
 
 const AS_OF = "2026-11-10";
@@ -540,8 +543,8 @@ test("an extra debt payment is frozen against bill variance but the linked minim
   assert.equal(result.status, "ok");
   if (result.status !== "ok") return;
   assert.deepEqual(result.rows.map(({ date, amount_cents }) => [date, amount_cents]), [
-    [AS_OF, -98_000],
     [AS_OF, -10_000],
+    [AS_OF, -98_000],
   ]);
   assert.equal(result.outcome.projectedLowCents, -8_000);
   assert.equal(result.outcome.safeSpendCents, -3_000);
@@ -656,4 +659,211 @@ test("public scenarios reject an adapter-private fixed field", () => {
       }),
     /fixed is not a contract event field/
   );
+});
+
+test("MC-F10: all 100 seeds retain Alpha results after renaming, with no positive spending guidance", () => {
+  const state = emptyLedger(13_850);
+  state.payments = [{
+    id: "bill", name: "Zulu", recurrence: "One-time", amount_cents: 5_500, due_date: "2027-02-02",
+  }];
+  const debt = {
+    id: "debt", name: "Alpha", balance_cents: 3_000, min_payment_cents: 3_000,
+    apr_basis_points: 0, due_day_of_month: 2,
+  };
+  const samples: number[] = [];
+  for (let seed = 0; seed < 100; seed++) {
+    const run = (name: string) => {
+      const result = evaluateLedger({ ...state, liabilities: [{ ...debt, name }] }, "2027-02-01", {
+        ...DEFAULT_ASSUMPTIONS, seed, runs: 500, expenseVariationMin: -10, expenseVariationMax: 10,
+        surpriseProbabilityPpm: 500_000, surpriseAmountMin: 900, surpriseAmountMax: 1_400,
+      });
+      assert.equal(result.status, "ok");
+      return result.outcome;
+    };
+    const original = run("Alpha");
+    assert.equal(original.projectedLowCents, 5_350);
+    assert.equal(original.caution, "sampling");
+    assert.deepEqual(run("Zulu Z"), original);
+    samples.push(original.safeSpendCents);
+  }
+  assert.deepEqual([Math.min(...samples), Math.max(...samples), samples[42]], [-282, 212, -29]);
+  assert.equal(samples.filter((value) => value > 0).length, 45);
+});
+
+test("lower sampling rank, sparse paths and an exact reserve boundary", () => {
+  // 500 * (.1 - .060736...) = 19.63, so take the 20th order statistic.
+  assert.equal(samplingFloor(Array.from({ length: 500 }, (_, i) => i + 1), .1), 20);
+  assert.equal(samplingFloor(Array(29).fill(5), .9), null);
+  assert.equal(samplingFloor(Array(100).fill(5), .1), null);
+  const state = emptyLedger(50_000);
+  state.payments = [{ id: "rent", name: "Rent", recurrence: "One-time", amount_cents: 30_000, due_date: AS_OF }];
+  for (const reserveCents of [19_999, 20_000, 20_001]) {
+    const result = evaluateLedger(state, AS_OF, { ...DEFAULT_ASSUMPTIONS, surpriseProbabilityPpm: 0, reserveCents });
+    assert.equal(result.status, "ok");
+    assert.equal(result.outcome.projectedLowCents, 20_000);
+    assert.equal(result.outcome.safeSpendCents, 20_000 - reserveCents);
+    assert.equal(result.outcome.caution, reserveCents < 20_000 ? null : "schedule");
+    assert.equal(result.outcome.overdraftPpm, 0);
+    assert.equal(result.outcome.belowReservePpm, reserveCents > 20_000 ? 1_000_000 : 0);
+  }
+});
+
+test("reordering distinct and duplicate expenses cannot change seeded risk, and duplicates get separate draws", () => {
+  const state = emptyLedger(50_000);
+  const bill = { id: "a", name: "Rent", recurrence: "One-time", amount_cents: 10_000, due_date: AS_OF } as const;
+  state.payments = [bill, { ...bill, id: "b" }, { ...bill, id: "c", amount_cents: 5_000 }];
+  const params = { ...DEFAULT_ASSUMPTIONS, surpriseProbabilityPpm: 0, expenseVariationMin: -10, expenseVariationMax: 10 };
+  const first = evaluateLedger(state, AS_OF, params);
+  const second = evaluateLedger({ ...state, payments: [...state.payments].reverse() }, AS_OF, params);
+  assert.equal(first.status, "ok");
+  assert.equal(second.status, "ok");
+  assert.deepEqual(second.outcome, first.outcome);
+  state.payments.pop();
+  const single = evaluateLedger(state, AS_OF, { ...params, runs: 1, seed: 0 });
+  assert.equal(single.status, "ok");
+  // A shared draw on two $100 bills would leave a multiple of $2.
+  assert.equal(single.outcome.endingBalanceP50Cents, 50_000 - 10_600 - 10_500);
+});
+
+test("one path only supports a margin when variation is structurally impossible", () => {
+  const state = emptyLedger(50_000);
+  state.payments = [{ id: "rent", name: "Rent", recurrence: "One-time", amount_cents: 30_000, due_date: AS_OF }];
+  for (const chance of [0, 1]) {
+    const result = evaluateLedger(state, AS_OF, { ...DEFAULT_ASSUMPTIONS, runs: 1, surpriseProbabilityPpm: chance });
+    assert.equal(result.status, "ok");
+    assert.equal(result.outcome.safeSpendCents, 20_000);
+    assert.equal(result.outcome.caution, chance === 0 ? null : "sparse");
+  }
+});
+
+test("payday delay keeps original draws when crossing a bill or the end of the window", () => {
+  const ledger = emptyLedger(50_000);
+  ledger.incomes = [{
+    id: "job", name: "Wages", amount_cents: 10_000, frequency: "One-time",
+    last_payday: AS_OF, next_payday: AS_OF,
+  }];
+  ledger.payments = [{
+    id: "rent", name: "Rent", amount_cents: 20_000, recurrence: "One-time", due_date: "2026-11-11",
+  }];
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, horizonDays: 7, runs: 1, seed: 0,
+    incomeVariationMin: -10, incomeVariationMax: 10, expenseVariationMin: -10, expenseVariationMax: 10,
+    surpriseProbabilityPpm: 0,
+  };
+  const original = structuredClone(ledger);
+  for (const days of [3, 7]) {
+    const delayed = evaluateIncomeDelay(ledger, AS_OF, assumptions, days);
+    assert.equal(delayed.status, "ok");
+    // Seed zero gives +6% to the original paycheck and +5% to rent.
+    assert.equal(delayed.outcome.minimumBalanceP50Cents, 50_000 - 21_000);
+    assert.equal(delayed.outcome.endingBalanceP50Cents, 50_000 - 21_000 + (days === 3 ? 10_600 : 0));
+    assert.equal(delayed.rows.length, days === 3 ? 2 : 1);
+  }
+  assert.deepEqual(ledger, original);
+});
+
+test("changing a bill across a same-day tie keeps draws and a set-aside never freezes real bills", () => {
+  const ledger = emptyLedger(100_000);
+  ledger.payments = [
+    { id: "hypothetical-set-aside", name: "Rent", amount_cents: 10_000, recurrence: "Monthly", due_day: 10 },
+    { id: "b", name: "Rent", amount_cents: 20_000, recurrence: "One-time", due_date: AS_OF },
+  ];
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, horizonDays: 7, runs: 1, seed: 0, expenseVariationMin: -10,
+    expenseVariationMax: 10, surpriseProbabilityPpm: 0,
+  };
+  const original = structuredClone(ledger);
+  const changed = evaluateBillAmount(ledger, AS_OF, assumptions, "hypothetical-set-aside", 30_000);
+  assert.equal(changed.status, "ok");
+  assert.equal(changed.outcome.endingBalanceP50Cents, 100_000 - 31_800 - 21_000);
+  const aside = evaluateMonthlySetAside(ledger, AS_OF, assumptions, 5_000);
+  assert.equal(aside.status, "ok");
+  assert.equal(aside.outcome.endingBalanceP50Cents, 100_000 - 10_600 - 21_000 - 5_000);
+  assert.deepEqual(ledger, original);
+});
+
+test("changing one of two tied bills stays paired with the same draw after a rename", () => {
+  const state = emptyLedger(50_000);
+  const bill = { id: "a", name: "Alpha", recurrence: "One-time", amount_cents: 10_000, due_date: AS_OF } as const;
+  state.payments = [bill, { ...bill, id: "b", name: "Zulu" }];
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, runs: 1, seed: 0, expenseVariationMin: -10,
+    expenseVariationMax: 10, surpriseProbabilityPpm: 0,
+  };
+  const first = evaluateBillAmount(state, AS_OF, assumptions, "a", 20_000);
+  state.payments[0].name = "Zulu Z";
+  state.payments.reverse();
+  const second = evaluateBillAmount(state, AS_OF, assumptions, "a", 20_000);
+  assert.equal(first.status, "ok");
+  assert.equal(second.status, "ok");
+  assert.equal(first.outcome.endingBalanceP50Cents, 50_000 - 21_200 - 10_500);
+  assert.deepEqual(second.outcome, first.outcome);
+});
+
+test("a same-date same-amount posted deposit keeps its draw when delayed pay is renamed", () => {
+  const ledger = emptyLedger(50_000);
+  ledger.current_balance_cents += 10_000;
+  ledger.transactions.push({
+    id: "posted", type: "Income", amount_cents: 10_000, description: "Zulu", date: "2026-11-11",
+  });
+  for (const name of ["Alpha", "Zulu Z"]) {
+    ledger.incomes = [{
+      id: "job", name, amount_cents: 10_000, frequency: "One-time",
+      last_payday: "2026-11-11", next_payday: "2026-11-11",
+    }];
+    const delayed = evaluateIncomeDelay(ledger, AS_OF, {
+      ...DEFAULT_ASSUMPTIONS, horizonDays: 7, runs: 1, seed: 0,
+      incomeVariationMin: -10, incomeVariationMax: 10, surpriseProbabilityPpm: 0,
+    }, 7);
+    assert.equal(delayed.status, "ok");
+    assert.equal(delayed.outcome.endingBalanceP50Cents, 50_000 + 10_500);
+    assert.deepEqual(delayed.rows.map(row => row.name), ["Zulu"]);
+  }
+});
+
+test("adding or removing a linked minimum shortfall preserves the next bill's draw", () => {
+  const ledger = emptyLedger(100_000);
+  ledger.payments = [
+    { id: "card", name: "Card", recurrence: "Monthly", amount_cents: 30_000, due_day: 11 },
+    { id: "rent", name: "Rent", recurrence: "One-time", amount_cents: 10_000, due_date: "2026-11-12" },
+  ];
+  ledger.liabilities = [{
+    id: "debt", name: "Debt", balance_cents: 90_000, min_payment_cents: 30_000,
+    due_day_of_month: 11, linked_payment_id: "card", apr_basis_points: 0,
+  }];
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, runs: 1, horizonDays: 7, seed: 0,
+    expenseVariationMin: -10, expenseVariationMax: 10, surpriseProbabilityPpm: 0,
+  };
+  // $300 becomes $200 + $100. Seed 0 gives +6%, +5% to card and rent.
+  // The extra liability event gets +3% from the independent added-event stream.
+  const added = evaluateBillAmount(ledger, AS_OF, assumptions, "card", 20_000);
+  assert.equal(added.status, "ok");
+  assert.equal(added.outcome.projectedLowCents, 60_000);
+  assert.equal(added.outcome.endingBalanceP50Cents, 100_000 - 21_200 - 10_300 - 10_500);
+  // In the opposite direction the first draw stays with the now-absent
+  // $100 shortfall. Card retains +5% and the following rent retains +6%.
+  ledger.payments[0].amount_cents = 20_000;
+  const removed = evaluateBillAmount(ledger, AS_OF, assumptions, "card", 30_000);
+  assert.equal(removed.status, "ok");
+  assert.equal(removed.outcome.projectedLowCents, 60_000);
+  assert.equal(removed.outcome.endingBalanceP50Cents, 100_000 - 31_500 - 10_600);
+});
+
+test("optimistic expense assumptions cannot increase planning room beyond the schedule", () => {
+  const ledger = emptyLedger(50_000);
+  ledger.payments = [{ id: "rent", name: "Rent", recurrence: "One-time", amount_cents: 30_000, due_date: AS_OF }];
+  const result = evaluateLedger(ledger, AS_OF, {
+    ...DEFAULT_ASSUMPTIONS, reserveCents: 15_000, expenseVariationMin: -20, expenseVariationMax: -20,
+    surpriseProbabilityPpm: 0,
+  });
+  assert.equal(result.status, "ok");
+  const outcome = result.outcome;
+  assert.equal(outcome.safeSpendCents, 11_000);
+  assert.equal(planningMarginCents(outcome), 5_000);
+  assert.match(spendingCaution(outcome)!, /scheduled low.*only \$50\.00 above your \$150\.00 reserve/);
+  assert.equal(planningMarginCents({ ...outcome, samplingFloorCents: 15_025 }), 25);
+  assert.equal(planningMarginCents({ ...outcome, samplingFloorCents: 14_999 }), -1);
+  assert.equal(planningMarginCents({ ...outcome, samplingFloorCents: null }), null);
+  assert.equal(planningMarginCents({ ...outcome, safeSpendCents: 123 }), 123);
 });

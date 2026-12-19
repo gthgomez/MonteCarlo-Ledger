@@ -1,0 +1,68 @@
+// Feature identifiers are also consumed by Android. Update the generated Kotlin
+// copy with scripts/android-tiers.mjs when this contract changes.
+export const matrix = {
+  version: 1,
+  free: ["history", "entry", "income", "bills", "debt", "budget", "estimate",
+    "warnings", "forecast90", "simulation", "purchase", "vault", "backup",
+    "recovery", "export", "readSaved"],
+  plus: ["saveComparison", "stress", "payoff", "goals", "weeklyReview", "automation", "forecast730"],
+  research: ["household", "retirement", "bank", "forecast3650"],
+};
+
+export type Interval = "month" | "year";
+export type Status = "pending" | "active" | "canceling" | "grace" | "failed" | "expired" | "refunded" | "revoked";
+export interface Access {
+  account: string;
+  revision: number;
+  status: Status;
+  interval: Interval;
+  until: number; // exclusive, epoch milliseconds
+  checked: number;
+  serverTime: number; // issue time on the latest authenticated read
+}
+
+export const maxOfflineMs = 24 * 60 * 60 * 1000;
+export function allows(feature: string, session: string | null, access: Access | null, now: number): boolean {
+  if (matrix.free.includes(feature)) return true;
+  return !!session && access?.account === session && matrix.plus.includes(feature)
+    && ["active", "canceling", "grace"].includes(access.status)
+    && [now, access.checked, access.until].every(Number.isSafeInteger)
+    && now >= access.checked && now < Math.min(access.until, access.checked + maxOfflineMs);
+}
+
+// Memory only. A cold start requires a new server response for paid actions.
+// Session epoch also protects sign-out followed by sign-in as the same account.
+export class AccountSession {
+  private account: string | null = null;
+  private epoch = 0;
+  private cache: Access | null = null;
+  private received = 0;
+  private readonly elapsed: () => number;
+  constructor(elapsed = () => performance.now()) { this.elapsed = elapsed; }
+
+  signIn(authenticatedSubject: string | null) {
+    this.account = authenticatedSubject;
+    this.cache = null;
+    this.epoch++;
+  }
+
+  async restore(fetchVerified: () => Promise<Access | null>) {
+    if (!this.account) return;
+    const epoch = ++this.epoch;
+    const started = this.elapsed();
+    const access = await fetchVerified();
+    if (epoch !== this.epoch) return;
+    if (!access) {
+      this.cache = null;
+      return;
+    }
+    if (access.account !== this.account || access.revision <= (this.cache?.revision ?? 0)) return;
+    this.cache = { ...access };
+    this.received = started;
+  }
+
+  can(feature: string) {
+    const elapsed = Math.floor(this.elapsed() - this.received);
+    return allows(feature, elapsed < 0 ? null : this.account, this.cache, (this.cache?.serverTime ?? 0) + elapsed);
+  }
+}
