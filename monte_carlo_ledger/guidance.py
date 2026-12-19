@@ -31,7 +31,7 @@ def _deterministic(scenario: dict, params: dict, fixed_orders: set[int] | None) 
 
 def run_decision(
     scenario: dict[str, Any], fixed_orders: set[int] | None = None,
-    *, preserve_payday_draws: bool = False,
+    *, preserve_payday_draws: bool = False, additional_orders: set[int] | None = None,
 ) -> dict[str, Any]:
     """Bound sampling noise for a model quantile, independently of model validity.
 
@@ -41,7 +41,8 @@ def run_decision(
     """
     lows: list[int] = []
     result = _run_scenario(
-        scenario, fixed_orders, sampled_lows=lows, preserve_payday_draws=preserve_payday_draws
+        scenario, fixed_orders, sampled_lows=lows, preserve_payday_draws=preserve_payday_draws,
+        additional_orders=additional_orders,
     )
     if not lows:
         return result

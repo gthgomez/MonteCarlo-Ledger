@@ -123,3 +123,38 @@ def test_late_check_retains_draws_across_a_bill_and_past_window(tmp_path, monkey
     assert result["delayed"]["risk"]["ending_balance_p50_cents"] == (
         50_000 - 31_500 + (10_600 if delay == 4 else 0)
     )
+
+
+def test_extra_variable_event_does_not_redraw_baseline(tmp_path, monkeypatch):
+    from monte_carlo_ledger import db_manager as db
+    from monte_carlo_ledger import decisions
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "comparison.db"))
+    db.init_db()
+    db.add_transaction(50_000, "Cash", "Opening", "Adjustment", "2027-01-01")
+    db.add_payment("Bill", 30_000, "One-time", "2027-02-03")
+    # A one-cent expense consumes a random draw but rounds to one cent for
+    # any +/-10% variation. Every ending percentile must shift by one cent.
+    tiny = {"date": "2027-02-02", "amount_cents": -1, "type": "expense"}
+    result = decisions.compare_scenarios([], [tiny], "2027-02-01", 60, {
+        "seed": 0, "runs": 500, "expense_variation_min": -10, "expense_variation_max": 10,
+    })
+    for rank in (10, 50, 90):
+        key = f"ending_balance_p{rank}_cents"
+        assert result["first"]["risk"][key] - result["second"]["risk"][key] == 1
+
+
+@pytest.mark.parametrize("name", ["Alpha", "Zulu Z"])
+def test_delaying_equal_paycheck_does_not_swap_draw_with_deposit(tmp_path, monkeypatch, name):
+    from monte_carlo_ledger import db_manager as db
+    from monte_carlo_ledger import decisions
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "delay.db"))
+    db.init_db()
+    db.add_transaction(10_000, "Deposit", "Zulu", "Income", "2027-02-02")
+    db.add_income_source(name, 10_000, "One-time", "2027-02-02")
+    result = decisions.simulate_paycheck_delay(10, "2027-02-01", 7, {
+        "seed": 0, "runs": 1, "income_variation_min": -10, "income_variation_max": 10,
+    })
+    # Scheduled pay consumes +6% but is out of window, deposit retains +5%.
+    assert result["delayed"]["risk"]["ending_balance_p50_cents"] == 10_500

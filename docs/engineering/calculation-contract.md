@@ -58,7 +58,10 @@ ascending signed cents, so debits precede credits. Compare category and then
 name by Unicode code point. Only financially interchangeable ties reach name.
 Each varying duplicate consumes its own draw. The raw input-order contract and
 explicit sequence overrides remain intact. Fixing a proposed purchase skips
-only its draw. Adding a new varying event may still shift the stream.
+only its draw. Delay comparisons consume draws in original order even when
+a check moves past the horizon. The Python comparison adapter uses a
+separate SplitMix64 stream (seed XOR 2^63) for new variable events. An
+actual ledger edit may still shift the stream.
 
 ## Sampling uncertainty
 

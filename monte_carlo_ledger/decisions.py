@@ -496,7 +496,9 @@ def compare_scenarios(
         scenario = _build(as_of, horizon_days, dict(params), ledger=view)
         scenario["events"].extend(extra_events)
         scenario_mod.canonical_event_order(scenario["events"])
-        results.append(run_decision(scenario))
+        extra_ids = {id(event) for event in extra_events}
+        extra_orders = {i for i, event in enumerate(scenario["events"]) if id(event) in extra_ids}
+        results.append(run_decision(scenario, additional_orders=extra_orders))
     a, b = results
     return _attach_ledger(
         {
