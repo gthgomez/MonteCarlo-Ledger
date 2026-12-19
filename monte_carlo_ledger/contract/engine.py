@@ -387,6 +387,7 @@ def _simulate_once(
     base: List[Dict[str, Any]], start: int, as_of: date, horizon: int,
     window_end: date, p: Dict[str, Any], rng: SplitMix64,
     fixed_orders: Optional[set[int]], surprise_order: int,
+    omit_order: Optional[int] = None,
 ) -> Dict[str, Any]:
     scenario = [dict(e) for e in base]
     imin, imax = p["income_variation_min"], p["income_variation_max"]
@@ -410,6 +411,8 @@ def _simulate_once(
                 pct = rng.next_int(emin, emax)
                 ev["amount"] = min(0, scale_cents_by_percent(ev["amount"], pct))
 
+    if omit_order is not None:
+        scenario = [ev for ev in scenario if ev["order"] != omit_order]
     interval = p["surprise_check_interval_days"]
     checks = horizon // interval
     for i in range(checks):
@@ -426,7 +429,8 @@ def _simulate_once(
 
 
 def _run_scenario(
-    scenario: Dict[str, Any], fixed_orders: Optional[set[int]] = None
+    scenario: Dict[str, Any], fixed_orders: Optional[set[int]] = None,
+    *, sampled_lows: Optional[List[int]] = None, preserve_payday_draws: bool = False,
 ) -> Dict[str, Any]:
     events, as_of, horizon, window_end = expand(scenario)
     base = _ordered(events)
@@ -468,12 +472,23 @@ def _run_scenario(
         adjustments = {event["order"] for event in base if event["type"] == "adjustment"}
         if adjustments:
             fixed_orders = adjustments.union(fixed_orders or ())
+    omit_order = None
+    if preserve_payday_draws:
+        # The delay adapter retains original chronological input indexes.
+        # Draw in that order even after a later date was assigned. A check
+        # shifted past the window still consumes its draw but posts no cash.
+        base = list(events)
+        for i, ev in enumerate(scenario["events"]):
+            if ev["date"] >= window_end.isoformat():
+                omit_order = i
+                base.insert(i, {"order": i, "amount": ev["amount_cents"], "type": "income"})
+                break
     rng = SplitMix64(p["seed"])
     endings: List[int] = []
-    minimums: List[int] = []
+    minimums: List[int] = [] if sampled_lows is None else sampled_lows
     negative_runs = 0
     for _ in range(p["runs"]):
-        r = _simulate_once(base, start, as_of, horizon, window_end, p, rng, fixed_orders, surprise_order)
+        r = _simulate_once(base, start, as_of, horizon, window_end, p, rng, fixed_orders, surprise_order, omit_order)
         endings.append(r["ending_balance_cents"])
         minimums.append(r["minimum_balance_cents"])
         if r["first_negative_date"] is not None:

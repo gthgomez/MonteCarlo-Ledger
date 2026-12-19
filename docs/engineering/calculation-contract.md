@@ -52,11 +52,28 @@ CLI/API `risk` / `safe-to-spend` / `overdraft` commands.
 
 ## Same-day adapter order
 
-Web and Python adapters sort explicit events by date, type (income, expense, adjustment), name using
-Unicode code-point order, signed cents, and category before handing them to the contract. The engine
-keeps its documented input-order tie-breaker, but both adapters provide the same stable,
-locale-independent input order. This prevents the same ledger from assigning seeded bill or income
-draws differently on the two surfaces. A presentation label is never written into an event category.
+Ledger adapters on Web, Python and Android sort by date and type (income, expense,
+adjustment). Expenses use descending signed cents. Income and adjustments use
+ascending signed cents, so debits precede credits. Compare category and then
+name by Unicode code point. Only financially interchangeable ties reach name.
+Each varying duplicate consumes its own draw. The raw input-order contract and
+explicit sequence overrides remain intact. Fixing a proposed purchase skips
+only its draw. Adding a new varying event may still shift the stream.
+
+## Sampling uncertainty
+
+For independent paths, the two-sided Dvoretzky–Kiefer–Wolfowitz bound gives
+a 95% CDF band of width ±sqrt(log(40)/(2n)). At 500 paths and q=0.1 the
+lower quantile bound uses order statistic 20 instead of 50. Withhold positive
+language for variable models if fewer than 30 paths ran, the lower rank does not exist, or the
+lower bound or the scheduled minimum is at or below the reserve. This bound
+addresses sampling alone. Structurally fixed models have no sampling error. It cannot validate the assumptions or missing data.
+
+Python decision responses add a guidance block with the reserve, lower low
+in cents (null for a missing rank), probability of falling strictly below the
+reserve in ppm, and a plain-language warning. Comparison guidance is keyed by side outside contract results. The raw contract is unchanged.
+Run `python scripts/check_sampling.py` to replay 100 seeds. The exact
+independent convolution lives in `tests/test_sampling_stability.py`.
 
 ## Hypothetical outflows
 
@@ -102,7 +119,7 @@ labelled as guidance, never as canonical financial truth.
 
 - `master` is the intentional current default branch of this repository.
 - Package version (`pyproject.toml`, currently `0.1.0`) and API contract version
-  (`monte_carlo_ledger/api.py`, currently `2.0.0`) are independent domains. See the
+  (`monte_carlo_ledger/api.py`, currently `2.1.0`) are independent domains. See the
   [Versioning section of the README](../../README.md#versioning).
 
 ## Maintenance rule

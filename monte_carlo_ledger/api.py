@@ -6,7 +6,8 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from . import db_manager, decisions
-from .contract import ContractError, run_scenario
+from .contract import ContractError
+from .guidance import run_decision
 from .scenario import build_scenario
 
 # Central limits from the decision layer. The HTTP boundary uses the same values as
@@ -39,7 +40,7 @@ app = FastAPI(
     ),
     # API contract version, independent of the package version in pyproject.toml.
     # Bump only when the request/response shapes of these endpoints change.
-    version="2.0.0",
+    version="2.1.0",
     dependencies=[Depends(_require_existing_ledger)],
 )
 
@@ -172,7 +173,7 @@ def get_safe_to_spend(
     """Quantile-based safe-to-spend over the given horizon (MCD-0008)."""
     _require_sync()
     effective_as_of = _resolve_as_of(as_of)
-    result = run_scenario(build_scenario(
+    result = run_decision(build_scenario(
         effective_as_of,
         days_ahead,
         include_simulation={
@@ -187,6 +188,7 @@ def get_safe_to_spend(
     risk = result["risk"]
     return {
         "safe_spend_cents": risk["safe_to_spend_cents"],
+        "guidance": result["guidance"],
         "projected_low_point_cents": risk["projected_low_point_cents"],
         "days_ahead": days_ahead,
         "as_of": effective_as_of,

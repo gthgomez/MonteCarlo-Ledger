@@ -388,9 +388,11 @@ def canonical_event_order(events: List[Dict[str, Any]]) -> None:
         key=lambda event: (
             event["date"],
             0 if event["type"] == "income" else 2 if event["type"] == "adjustment" else 1,
-            event.get("name") or "",
-            event["amount_cents"],
+            # Assign draws by financial attributes. Corrections are fixed and
+            # negative ones precede credits. Names only break equivalent ties.
+            -event["amount_cents"] if event["type"] == "expense" else event["amount_cents"],
             event.get("category") or "",
+            event.get("name") or "",
         )
     )
 
@@ -438,8 +440,11 @@ def build_scenario(
         # never chosen. Keep the original order for ties at the new date.
         scheduled_ids = {id(event) for event in scheduled_income}
         target = next(event for event in events if id(event) in scheduled_ids)
-        target["date"] = (
-            date.fromisoformat(target["date"]) + timedelta(days=paycheck_delay_days)
+        # Once the paycheck falls outside the horizon, its precise later
+        # date is immaterial. Clamp to avoid overflowing a calendar day.
+        target["date"] = min(
+            window_end,
+            date.fromisoformat(target["date"]) + timedelta(days=min(paycheck_delay_days, horizon_days)),
         ).isoformat()
     starting_balance = ledger["starting_balance_cents"]
     scenario: Dict[str, Any] = {
