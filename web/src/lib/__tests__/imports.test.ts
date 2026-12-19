@@ -1,7 +1,8 @@
+import { deleteCashTransaction, editCashTransaction } from "../ledger-edits";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { activityCsv, decodeStatement, receiptTotal, statement } from "../statement";
-import { bankPreview, importEdit, prepareImport, recurring, reminderDue, review } from "../imports";
+import { bankPreview, importEdit, prepareImport, recurring, reminderDue, review, needsClassification, selectUnmatched } from "../imports";
 import { SAMPLE_LEDGER_STATE as state, type TransactionItem } from "../types";
 
 const coffee = { date: "2026-10-18", description: "Cafe", amount_cents: -415 };
@@ -84,7 +85,8 @@ test("explicit rule overrides keywords while refunds and transfers stay separate
   assert.equal(review([coffee], state)[0].reason, "Unknown merchant");
   for (const description of ["Transfer", "Grocery refund"]) {
     const [row] = review([{ ...deposit, description }], state);
-    assert.equal(row.adjustment, true);
+    assert.equal(needsClassification(row), true);
+    assert.equal(row.kind, undefined);
   }
 });
 
@@ -124,4 +126,29 @@ test("disabled bank feed only stages fresh unique posted fixtures", async () => 
   await assert.rejects(bankPreview({ read: async () => ({
     fresh: true, entries: [row, { ...row, amount_cents: -500 }],
   }) }), /Conflicting/);
+});
+
+test("bulk selection skips ambiguous wording and source kinds, confirmed activity remains reversible after reload", () => {
+  const csv = statement("Date,Merchant,Amount,Kind\n2026-10-18,Opening balance,50,Adjustment\n2026-10-18,ACH,-5,Transfer", "ISO", false);
+  const rows = selectUnmatched(review([coffee, { ...coffee, description: "Airport transfer" },
+    { ...deposit, description: "Shift transfer" }, ...csv.lines], state));
+  assert.deepEqual(rows.map(row => row.selected), [true, false, false, false, false]);
+  assert.equal(prepareImport(state, rows, today).total, -415);
+  rows[1].selected = true;
+  assert.throws(() => prepareImport(state, rows, today), /Classify/);
+  rows[1].kind = "Income";
+  assert.throws(() => prepareImport(state, rows, today), /Classify/);
+  rows[1].kind = "Expense";
+  rows[2].kind = "Income";
+  rows[2].selected = true;
+  const batch = prepareImport(state, rows, today);
+  assert.equal(batch.total, 99170);
+  const reopened = JSON.parse(JSON.stringify(batch.after));
+  assert.deepEqual(batch.after.transactions.slice(-2).map(tx => tx.type), ["Expense", "Income"]);
+  const edited = editCashTransaction(reopened, reopened.transactions.at(-2).id, { date: today, amountCents: 500 });
+  assert.ok(edited.ok);
+  assert.equal(edited.state.current_balance_cents, 444085);
+  const removed = deleteCashTransaction(edited.state, reopened.transactions.at(-1).id);
+  assert.ok(removed.ok);
+  assert.equal(removed.state.current_balance_cents, 344085);
 });

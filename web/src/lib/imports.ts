@@ -9,13 +9,21 @@ export interface ReviewRow extends Line {
   selected: boolean;
   category: string;
   reason: string;
-  adjustment: boolean;
+  kind?: "Expense" | "Income";
   schedule?: number;
   payday?: string;
 }
 
 const merchant = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
-const special = /\b(?:refund|return|transfer|reversal|reimbursement)\b/i;
+const special = /\b(?:refunds?|returns?|transfers?|xfer|reversals?|reimbursements?|adjustments?)\b/i;
+
+export function needsClassification(line: Line) {
+  return special.test(line.description) || special.test(line.sourceKind ?? "");
+}
+
+export function selectUnmatched(rows: ReviewRow[]): ReviewRow[] {
+  return rows.map(row => row.possibleDuplicate || needsClassification(row) ? row : { ...row, selected: true });
+}
 
 export function review(lines: Line[], state: LedgerState, rules: ReadonlyMap<string, string> = new Map()): ReviewRow[] {
   const byValue = new Map<string, number>();
@@ -40,13 +48,14 @@ export function review(lines: Line[], state: LedgerState, rules: ReadonlyMap<str
     const matches = byValue.get(key(line)) ?? 0;
     if (!exactMatches[index] && matches) byValue.set(key(line), matches - 1);
     const name = merchant(line.description);
-    const adjustment = special.test(name);
+    const ambiguous = needsClassification(line);
     const rule = rules.get(name);
     const food = /\b(?:grocery|groceries|supermarket)\b/.test(name);
-    const category = adjustment ? "Adjustment" : line.amount_cents > 0 ? "Income" : rule || (food ? "Groceries" : "Spending");
-    const reason = adjustment ? "Possible transfer or return" : line.amount_cents > 0 ? "Deposit" :
+    const category = line.amount_cents > 0 ? "Income" : rule || (food ? "Groceries" : "Spending");
+    const reason = ambiguous ? "Possible transfer, refund or correction. Only include actual income or spending." : line.amount_cents > 0 ? "Deposit" :
       rule ? "Your merchant rule" : food ? "Grocery keyword" : "Unknown merchant";
-    return { ...line, category, reason, adjustment, selected: false, possibleDuplicate: exactMatches[index] || matches > 0 };
+    const kind = ambiguous ? undefined : line.amount_cents > 0 ? "Income" : "Expense";
+    return { ...line, category, reason, kind, selected: false, possibleDuplicate: exactMatches[index] || matches > 0 };
   });
 }
 
@@ -67,10 +76,13 @@ export function prepareImport(state: LedgerState, rows: ReviewRow[], today: stri
     const { date, amount_cents, description, schedule, payday } = row;
     if (!isIsoDate(date) || date > today || !description.trim() || !Number.isSafeInteger(amount_cents) || !amount_cents)
       throw Error("Use only posted transactions dated through today with a description and nonzero amount.");
+    // Imported activity must stay editable. Adjustment is reserved for system history.
+    if (row.kind !== (amount_cents > 0 ? "Income" : "Expense"))
+      throw Error("Classify this entry as income or spending, or exclude it.");
     if (!row.category.trim() || row.category.trim().length > 40) throw Error("Use a category of 1 to 40 characters.");
     if (schedule !== undefined) {
       const income = state.incomes[schedule];
-      if (income?.id == null || row.adjustment || amount_cents < 0 || !payday) throw Error("Choose a valid deposit and payday.");
+      if (income?.id == null || amount_cents < 0 || !payday) throw Error("Choose a valid deposit and payday.");
       const group = paydays.get(schedule);
       if (group) {
         if (group.date !== payday) throw Error("Import one payday per job at a time. Select only its deposits.");
@@ -88,7 +100,7 @@ export function prepareImport(state: LedgerState, rows: ReviewRow[], today: stri
     }
     while (ids.has("tx-" + ++nextId)) { /* skip existing identifiers */ }
     transactions.push({ id: "tx-" + nextId, date, description, amount_cents, category: row.category.trim(),
-      type: row.adjustment ? "Adjustment" : amount_cents > 0 ? "Income" : "Expense" });
+      type: row.kind });
     total += BigInt(amount_cents);
   }
   if (!chosen.length) throw Error("Select the entries you want to add.");

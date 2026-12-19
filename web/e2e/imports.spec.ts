@@ -19,7 +19,7 @@ test("statement preview, interrupted review, split pay, undo and receipt overlap
       name: "local.csv", mimeType: "text/csv",
       buffer: Buffer.from("Date,Merchant,Amount\n2027-01-10,Shift,210\n2027-01-10,Shift,150\n2027-01-10,Cafe,-4.51"),
     });
-    await page.getByRole("button", { name: "Select all without ledger matches" }).click();
+    await page.getByRole("button", { name: "Select unmatched entries without warnings" }).click();
     await expect(page.getByText(/Adding 3 of 3/)).toBeVisible();
   }
   await preview();
@@ -44,4 +44,29 @@ test("statement preview, interrupted review, split pay, undo and receipt overlap
   await expect(page.getByText("Import undone.")).toBeVisible();
   expect((await read()).current_balance_cents).toBe(80000);
   expect((await read()).incomes[0].next_payday).toBe("2027-01-10");
+});
+
+test("ambiguous transfer language requires an explicit choice and cannot create locked history", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enter my own numbers" }).click();
+  await page.getByLabel("Money you have now ($)").fill("100");
+  await page.getByRole("button", { name: "Save and show my plan" }).click();
+  await openSection(page, "Money");
+  await page.getByText("Import a CSV statement", { exact: true }).click();
+  await page.getByLabel("Statement file").setInputFiles({
+    name: "warning.csv", mimeType: "text/csv",
+    buffer: Buffer.from("Date,Merchant,Amount\n2025-01-01,Airport transfer,-25\n2025-01-01,Transfer to savings,-60\n2025-01-01,Cafe,-3"),
+  });
+  await page.getByRole("button", { name: "Select unmatched entries without warnings" }).click();
+  await expect(page.getByText(/Adding 1 of 3/)).toBeVisible();
+  await expect(page.getByLabel("Review Transfer to savings")).toHaveValue("");
+  await page.getByLabel("Review Airport transfer").selectOption("Expense");
+  await expect(page.getByText(/Adding 2 of 3/)).toBeVisible();
+  await page.getByRole("button", { name: "Confirm import" }).click();
+  await expect(page.getByText(/Added 2 entries/)).toBeVisible();
+  await page.reload();
+  const ledger = await page.evaluate(() => JSON.parse(localStorage.getItem("montecarlo_ledger_state_v2")!));
+  expect(ledger.current_balance_cents).toBe(7200);
+  expect(ledger.transactions).toHaveLength(3);
+  expect(ledger.transactions[1]).toMatchObject({ type: "Expense", description: "Airport transfer", amount_cents: -2500 });
 });

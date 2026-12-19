@@ -3,7 +3,7 @@ import { parseDollarsToCents } from "./ledger-edits";
 import { formatDollarsInput } from "./money-format";
 import type { TransactionItem } from "./types";
 
-export interface Line { date: string; description: string; amount_cents: number }
+export interface Line { date: string; description: string; amount_cents: number; sourceKind?: string }
 export const MAX_BYTES = 1_000_000;
 
 export function decodeStatement(bytes: ArrayBuffer, encoding: string) {
@@ -60,6 +60,7 @@ export function statement(text: string, order: "ISO" | "MDY" | "DMY", comma: boo
   const amount = find(/^(?:amount|transaction amount|signed amount)$/i);
   const debit = find(/^(?:debit|withdrawal|money out)$/i);
   const credit = find(/^(?:credit|deposit|money in)$/i);
+  const kind = find(/^(?:kind|type|transaction type)$/i);
   const status = find(/^(?:status|state)$/i);
   if (!rows.length || day < 0 || note < 0 || (amount >= 0 ? debit >= 0 || credit >= 0 : debit < 0 || credit < 0))
     throw Error("Include Date, Description and either Amount or both Debit and Credit. Include at least one row.");
@@ -85,7 +86,7 @@ export function statement(text: string, order: "ISO" | "MDY" | "DMY", comma: boo
       value = incoming - out;
     }
     if (!value) throw error;
-    return { date, description: row[note], amount_cents: value };
+    return { date, description: row[note], amount_cents: value, ...(kind >= 0 ? { sourceKind: row[kind] } : {}) };
   });
   return { mapping, lines };
 }

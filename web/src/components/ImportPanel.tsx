@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { addDaysIso } from "@/lib/dates";
-import { importEdit, prepareImport, recurring, reminderDue, review, type Batch, type ReviewRow } from "@/lib/imports";
+import { importEdit, needsClassification, prepareImport, recurring, reminderDue, review, selectUnmatched, type Batch, type ReviewRow } from "@/lib/imports";
 import { parseDollarsToCents, type EditResult } from "@/lib/ledger-edits";
 import { formatMoney } from "@/lib/money-format";
 import { defaultLedgerLockManager } from "@/lib/persistence";
@@ -174,26 +174,32 @@ export function ImportPanel({ state, asOf, saving, onEdit, onDiscardDraft }: {
         <p>{stage.mapping} · {stage.rows.length} records</p>
         <p>Exclude activity already in your starting balance and transfers within your cash pool. A matching date and amount may be a duplicate. Check each selection. For bills already paid, update the bill separately without adding another debit.</p>
         <p>Match split deposits to the same scheduled payday. A match advances that schedule. An unmatched deposit leaves expected pay in the forecast.</p>
-        <Button variant="quiet" onClick={() => setStage({ ...stage, rows: stage.rows.map(row => ({ ...row, selected: !row.possibleDuplicate })) })}>
-          Select all without ledger matches
+        <Button variant="quiet" onClick={() => setStage({ ...stage, rows: selectUnmatched(stage.rows) })}>
+          Select unmatched entries without warnings
         </Button>
         {stage.rows.slice(page * 20, page * 20 + 20).map((row, n) => {
           const i = page * 20 + n;
+          const kind = row.amount_cents > 0 ? "Income" : "Expense";
           return <fieldset key={i} className="min-w-0 rounded-xl border border-line p-3 space-y-2">
             <legend>Record {i + 1} · {row.date} · {formatMoney(row.amount_cents)}</legend>
-            <label className="flex gap-2 items-center min-h-11"><input type="checkbox" checked={row.selected}
-              onChange={e => patch(i, { selected: e.target.checked })} />Add {row.description}</label>
+            {needsClassification(row) ? <label>Review {row.description}
+              <select className={fieldClass} value={row.kind ?? ""} onChange={e => {
+                const selected = e.target.value === kind;
+                patch(i, { selected, kind: selected ? kind : undefined, schedule: undefined, payday: undefined });
+              }}>
+                <option value="">Exclude from import</option>
+                <option value={kind}>Add as {kind.toLowerCase()}</option>
+              </select>
+            </label> : <label className="flex gap-2 items-center min-h-11"><input type="checkbox" checked={row.selected}
+              onChange={e => patch(i, { selected: e.target.checked })} />Add {row.description} as {kind.toLowerCase()}</label>}
             {row.possibleDuplicate && <strong>Possible duplicate in ledger</strong>}
             <p>{row.reason}</p>
             <label>Category<input className={fieldClass} maxLength={40} value={row.category} onChange={e => patch(i, { category: e.target.value })} /></label>
-            <label className="flex gap-2 items-center min-h-11"><input type="checkbox" checked={row.adjustment}
-              onChange={e => patch(i, { adjustment: e.target.checked, schedule: undefined })} />
-              Treat as cash adjustment (excluded from spending and income)</label>
-            {!row.adjustment && row.amount_cents < 0 && <Button variant="quiet" disabled={!row.category.trim()} onClick={() => {
+            {row.kind === "Expense" && <Button variant="quiet" disabled={!row.category.trim()} onClick={() => {
               rules.current.set(row.description.toLowerCase().trim().replace(/\s+/g, " "), row.category.trim());
               setMessage("Rule saved for future previews while Money stays open.");
             }}>Remember category for this merchant</Button>}
-            {!row.adjustment && row.amount_cents > 0 && state.incomes.length > 0 && <>
+            {row.kind === "Income" && state.incomes.length > 0 && <>
               <label>Paycheck match<select className={fieldClass} value={row.schedule ?? ""} onChange={e => {
                 const schedule = e.target.value === "" ? undefined : Number(e.target.value);
                 patch(i, { schedule, payday: schedule === undefined ? undefined : state.incomes[schedule].next_payday });
