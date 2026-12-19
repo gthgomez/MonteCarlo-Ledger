@@ -2,7 +2,7 @@ import { deleteCashTransaction, editCashTransaction } from "../ledger-edits";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { activityCsv, decodeStatement, receiptTotal, statement } from "../statement";
-import { bankPreview, importEdit, prepareImport, recurring, reminderDue, review, needsClassification, selectUnmatched } from "../imports";
+import { CATEGORY_PREFERENCE, categoryPreference, expenseRules, bankPreview, importEdit, prepareImport, recurring, reminderDue, review, needsClassification, selectUnmatched } from "../imports";
 import { SAMPLE_LEDGER_STATE as state, type TransactionItem } from "../types";
 
 const coffee = { date: "2026-10-18", description: "Cafe", amount_cents: -415 };
@@ -151,4 +151,50 @@ test("bulk selection skips ambiguous wording and source kinds, confirmed activit
   const removed = deleteCashTransaction(edited.state, reopened.transactions.at(-1).id);
   assert.ok(removed.ok);
   assert.equal(removed.state.current_balance_cents, 344085);
+});
+
+test("saved category preference stores only a switch and handles unavailable storage or reset", () => {
+  const data = new Map<string, string>();
+  const store = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+    removeItem: (key: string) => data.delete(key),
+  };
+  assert.equal(categoryPreference(undefined, store).active, false);
+  assert.deepEqual(categoryPreference(true, store), { active: true, verified: true });
+  assert.deepEqual([...data], [[CATEGORY_PREFERENCE, "on"]]);
+  assert.equal(categoryPreference(undefined, store).active, true);
+  assert.deepEqual(categoryPreference(false, { ...store, removeItem() {} }), { active: false, verified: false });
+  assert.deepEqual(categoryPreference(false, store), { active: false, verified: true });
+  assert.equal(data.size, 0);
+  const blocked = { ...store, getItem() { throw Error("blocked"); } };
+  assert.deepEqual(categoryPreference(undefined, blocked), { active: false, verified: false });
+});
+
+test("historical suggestions use only current posted expenses and follow corrections", () => {
+  const line = { ...coffee, description: " Internet   BILL " };
+  assert.equal(expenseRules(state, today).has("internet bill"), false, "linked bill excluded");
+  const posted = { ...state, bill_occurrences: [] };
+  const preview = (ledger: typeof state) => review([line], ledger, undefined, expenseRules(ledger, today))[0];
+  assert.equal(preview(posted).category, "Utilities");
+  const corrected = editCashTransaction(posted, "tx-2", { amountCents: 7500, date: "2026-10-14", category: "Home" });
+  assert.ok(corrected.ok);
+  assert.equal(preview(corrected.state).category, "Home");
+  assert.equal(preview(state).category, "Spending");
+  assert.equal(expenseRules(posted, "2026-10-13").size, 0);
+  assert.equal(review([{ ...line, sourceKind: "Refund" }], posted, undefined, expenseRules(posted, today))[0].category, "Spending");
+});
+
+test("conflicting expense histories require review in either order and explicit session rules prevail", () => {
+  const choices = ["Meals", "Travel", "Travel"].map((category, id) => ({ ...coffee, id, category, type: "Expense" as const }));
+  for (const transactions of [choices, choices.slice().reverse()]) {
+    const history = expenseRules({ ...state, transactions }, today);
+    const [conflict] = selectUnmatched(review([coffee], state, undefined, history));
+    assert.equal(conflict.selected, false);
+    assert.equal(conflict.category, "");
+    assert.throws(() => prepareImport(state, [{ ...conflict, selected: true }], today), /category/);
+    const [manual] = review([coffee], state, new Map([["cafe", "Dining"]]), history);
+    assert.equal(manual.category, "Dining");
+    assert.equal(manual.categoryConflict, false);
+  }
 });

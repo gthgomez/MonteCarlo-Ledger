@@ -8,24 +8,60 @@ export interface ReviewRow extends Line {
   possibleDuplicate: boolean;
   selected: boolean;
   category: string;
+  categoryConflict: boolean;
   reason: string;
   kind?: "Expense" | "Income";
   schedule?: number;
   payday?: string;
 }
 
-const merchant = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+export const merchant = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
 const special = /\b(?:refunds?|returns?|transfers?|xfer|reversals?|reimbursements?|adjustments?)\b/i;
+
+export const CATEGORY_PREFERENCE = "montecarlo_suggest_categories_v1";
+type Preferences = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+// Only the switch persists. Names and corrections come from the currently
+// displayed ledger, never a separate merchant cache or another household.
+export function categoryPreference(enabled?: boolean, storage?: Preferences) {
+  try {
+    const store = storage ?? window.localStorage;
+    if (enabled === true) store.setItem(CATEGORY_PREFERENCE, "on");
+    if (enabled === false) store.removeItem(CATEGORY_PREFERENCE);
+    const active = store.getItem(CATEGORY_PREFERENCE) === "on";
+    return { active: enabled ?? active, verified: enabled === undefined || active === enabled };
+  } catch {
+    return { active: enabled ?? false, verified: false };
+  }
+}
+
+export function expenseRules(state: LedgerState, today: string) {
+  const result = new Map<string, string | null>();
+  const linked = new Set(state.bill_occurrences.flatMap(row =>
+    row.transaction_id == null ? [] : [String(row.transaction_id)]));
+  for (const tx of state.transactions) {
+    if (tx.type !== "Expense" || tx.date > today || linked.has(String(tx.id))) continue;
+    const key = merchant(tx.description ?? "");
+    const category = tx.category?.trim();
+    if (!key || special.test(key) || !category || category.length > 40 ||
+        /^(?:spending|income|adjustment)$/i.test(category)) continue;
+    const prior = result.get(key);
+    // Two incompatible prior choices require review regardless of row order.
+    result.set(key, prior === undefined || prior === category ? category : null);
+  }
+  return result;
+}
 
 export function needsClassification(line: Line) {
   return special.test(line.description) || special.test(line.sourceKind ?? "");
 }
 
 export function selectUnmatched(rows: ReviewRow[]): ReviewRow[] {
-  return rows.map(row => row.possibleDuplicate || needsClassification(row) ? row : { ...row, selected: true });
+  return rows.map(row => row.possibleDuplicate || row.categoryConflict || needsClassification(row) ? row : { ...row, selected: true });
 }
 
-export function review(lines: Line[], state: LedgerState, rules: ReadonlyMap<string, string> = new Map()): ReviewRow[] {
+export function review(lines: Line[], state: LedgerState, rules: ReadonlyMap<string, string> = new Map(),
+  history: ReadonlyMap<string, string | null> = new Map()): ReviewRow[] {
   const byValue = new Map<string, number>();
   const byMerchant = new Map<string, number>();
   const key = (line: Omit<Line, "description">) => JSON.stringify([line.date, line.amount_cents]);
@@ -49,13 +85,18 @@ export function review(lines: Line[], state: LedgerState, rules: ReadonlyMap<str
     if (!exactMatches[index] && matches) byValue.set(key(line), matches - 1);
     const name = merchant(line.description);
     const ambiguous = needsClassification(line);
-    const rule = rules.get(name);
+    const eligible = !ambiguous && line.amount_cents < 0;
+    const rule = eligible ? rules.get(name) : undefined;
+    const prior = eligible ? history.get(name) : undefined;
+    const categoryConflict = !rule && prior === null;
     const food = /\b(?:grocery|groceries|supermarket)\b/.test(name);
-    const category = line.amount_cents > 0 ? "Income" : rule || (food ? "Groceries" : "Spending");
+    const category = line.amount_cents > 0 ? "Income" : categoryConflict ? "" : rule || prior || (food ? "Groceries" : "Spending");
     const reason = ambiguous ? "Possible transfer, refund or correction. Only include actual income or spending." : line.amount_cents > 0 ? "Deposit" :
-      rule ? "Your merchant rule" : food ? "Grocery keyword" : "Unknown merchant";
+      rule ? "Your merchant rule for this session" :
+      categoryConflict ? "Past expenses use different categories. Enter one before including this entry." :
+      prior ? "Matching description in your recorded expenses" : food ? "Grocery keyword" : "Unknown merchant";
     const kind = ambiguous ? undefined : line.amount_cents > 0 ? "Income" : "Expense";
-    return { ...line, category, reason, kind, selected: false, possibleDuplicate: exactMatches[index] || matches > 0 };
+    return { ...line, category, categoryConflict, reason, kind, selected: false, possibleDuplicate: exactMatches[index] || matches > 0 };
   });
 }
 

@@ -1383,3 +1383,17 @@ dialog::backdrop {
     animation-duration: 140ms;
   }
 }
+
+/* Let enlarged labels and native date/file controls shrink inside mobile grids. */
+@media (max-width: 30rem) {
+  .workspace-main :is(label, form, fieldset, details, .home-attention-item) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .workspace-main button { max-width: 100%; overflow-wrap: anywhere; }
+  .workspace-main :is(input, select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+  }
+}

@@ -463,8 +463,11 @@ export function evenSetAside(
 export function spendingCaution(outcome: ModelOutcome): string | null {
   const reserve = formatMoney(outcome.reserveCents);
   switch (outcome.caution) {
-    case "schedule":
-      return `The schedule reaches ${formatMoney(outcome.projectedLowCents)} on ${formatDateLabel(outcome.projectedLowDate)}, at or below your ${reserve} reserve. Hold off on extra spending.`;
+    case "schedule": {
+      const gap = outcome.reserveCents - outcome.projectedLowCents;
+      const position = gap === 0 ? "exactly at" : `${formatMoney(gap)} below`;
+      return `The schedule reaches ${formatMoney(outcome.projectedLowCents)} on ${formatDateLabel(outcome.projectedLowDate)}, ${position} your ${reserve} reserve. Hold off on extra spending.`;
+    }
     case "sparse":
       return "Too few modeled futures to check this rank. Increase the number under Advanced before relying on this estimate.";
     case "sampling":

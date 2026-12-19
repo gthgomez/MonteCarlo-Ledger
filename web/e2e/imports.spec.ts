@@ -70,3 +70,38 @@ test("ambiguous transfer language requires an explicit choice and cannot create 
   expect(ledger.transactions).toHaveLength(3);
   expect(ledger.transactions[1]).toMatchObject({ type: "Expense", description: "Airport transfer", amount_cents: -2500 });
 });
+
+test("merchant learning survives restart, clears without deleting history and never selects a charge", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enter my own numbers" }).click();
+  await page.getByLabel("Money you have now ($)").fill("100");
+  await page.getByRole("button", { name: "Save and show my plan" }).click();
+  await openSection(page, "Money");
+  const learn = page.getByLabel(/Suggest categories from/);
+  await learn.check();
+  async function receipt() {
+    await page.getByText("Add a receipt", { exact: true }).click();
+    await page.getByLabel("Merchant", {exact:true}).fill("West Cafe");
+    await page.getByLabel("Final charge ($)").fill("6.00");
+    await page.getByRole("button",{name:"Preview receipt"}).click();
+  }
+  await receipt();
+  const category = page.getByRole("group",{name:/^Record 1 /}).getByLabel("Category",{exact:true});
+  await category.fill("Lunch");
+  await page.getByRole("button",{name:"Select unmatched entries without warnings"}).click();
+  await page.getByRole("button",{name:"Confirm import"}).click();
+  await expect(page.getByText(/Added 1 entr/)).toBeVisible();
+  await page.reload();
+  await openSection(page,"Money");
+  await expect(learn).toBeChecked();
+  await receipt();
+  await expect(category).toHaveValue("Lunch");
+  await expect(page.getByText("Possible duplicate in ledger")).toBeVisible();
+  await expect(page.getByRole("button",{name:"Confirm import"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Cancel preview"}).click();
+  await page.getByRole("button",{name:"Reset merchant rules"}).click();
+  await expect(learn).not.toBeChecked();
+  await receipt();
+  await expect(category).toHaveValue("Spending");
+  await expect(page.getByText("Possible duplicate in ledger")).toBeVisible();
+});

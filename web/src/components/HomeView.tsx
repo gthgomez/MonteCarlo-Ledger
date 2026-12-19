@@ -129,7 +129,7 @@ function ForecastBody({
   const isDefaultRank = quantileNum * 10 === quantileDen;
   const spendLabel = hasGap
     ? hasReserve
-      ? "Gap to your safety reserve"
+      ? "Modeled gap to your safety reserve"
       : "Modeled cash shortfall"
     : warning && (planningMargin === null || planningMargin <= 0)
       ? "Hold off on extra spending"

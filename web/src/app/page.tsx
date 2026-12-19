@@ -11,6 +11,7 @@ import { MoneyView, type PurchaseToRecord } from "@/components/MoneyView";
 import { PlanView } from "@/components/PlanView";
 import { DataTools } from "@/components/DataTools";
 import { PilotTimer } from "@/components/PilotTimer";
+import { SubscriptionExercise } from "@/components/SubscriptionExercise";
 import { GoalCheck, SafetySetup } from "@/components/DailyTools";
 import { PlanningLab } from "@/components/PlanningLab";
 import { ImportPanel } from "@/components/ImportPanel";
@@ -1444,6 +1445,7 @@ export default function Home() {
               setVaultGeneration(value=>value+1);
             }} />
           )}
+          {section === "advanced" && usingDemo && process.env.NEXT_PUBLIC_BILLING_LAB === "demo" && <SubscriptionExercise />}
           <PilotTimer hasResult={section === "home" && showGuidance && !!forecast} />
         </React.Fragment>
         </div>

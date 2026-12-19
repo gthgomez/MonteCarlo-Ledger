@@ -164,31 +164,111 @@ export function compareDebts(asOf: string, debts: LiabilityItem[], extra: number
   });
 }
 
-export function review(context: Context, goalMonthly: number) {
+export type Review = {
+  date: string;
+  lines: { label: string; amount: number }[];
+  end: number;
+  // Legacy reviews used a savings goal starting on the review date.
+  goalAnchor?: string;
+  goalMonthly?: number;
+};
+
+export function reviewGoal(previous: Review | null) {
+  return (
+    previous?.goalMonthly ??
+    -(previous?.lines.find((line) => line.label === "Savings goal today")?.amount ?? 0)
+  );
+}
+
+const REVIEW_DAYS = 30;
+
+export function reviewUntil(date: string) {
+  return addDaysIso(date, REVIEW_DAYS - 1);
+}
+
+export function reviewCadence(previous: Review | null, today: string) {
+  if (!previous) return { status: "off", missed: 0 } as const;
+  check(isIsoDate(today) && isIsoDate(previous.date), "Check the review dates.");
+  const elapsed = daysBetween(previous.date, today);
+  check(elapsed >= 0, "The previous review is dated in the future. Check this device’s date.");
+  // A single catch-up covers the latest due week. Do not invent past reviews
+  // or issue overdue alerts for schedules that no longer overlap.
+  const missed = Math.max(0, Math.floor(elapsed / 7) - 1);
+  const status = elapsed >= REVIEW_DAYS ? "expired" : elapsed >= 7 ? "due" : "current";
+  return { status, missed } as const;
+}
+
+export function review(context: Context, goalMonthly: number, previous: Review | null = null): Review {
   bounded(goalMonthly);
-  const base = schedule(context, 30);
+  const base = schedule(context, REVIEW_DAYS);
   const lines = new Map<string, bigint>([["Opening cash", BigInt(base.starting_balance_cents)]]);
-  for (const event of base.events) {
+  const events = [...base.events];
+  for (const event of events) {
     const key = `${event.date} · ${ledgerEventSource(event)?.kind} · ${event.name}`;
     lines.set(key, (lines.get(key) ?? 0n) + BigInt(event.amount_cents));
   }
-  lines.set("Savings goal today", -BigInt(goalMonthly));
-  if (addMonthsClamped(context.asOf, 1) < addDaysIso(context.asOf, 30)) {
-    lines.set("Savings goal next month", -BigInt(goalMonthly));
+  // Keep the original monthly anchor through short months and missed weeks.
+  // Already transferred money belongs in opening cash, never a repeated debit.
+  const goalAnchor =
+    previous && reviewGoal(previous) > 0 ? (previous.goalAnchor ?? previous.date) : context.asOf;
+  check(isIsoDate(goalAnchor) && goalAnchor <= context.asOf, "Check the savings start date.");
+  const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+  const firstMonth = monthIndex(context.asOf) - monthIndex(goalAnchor);
+  for (let i = firstMonth; goalMonthly && i <= firstMonth + 2; i++) {
+    const date = addMonthsClamped(goalAnchor, i);
+    if (date < context.asOf || date > reviewUntil(context.asOf)) continue;
+    lines.set(`${date} · Savings goal`, -BigInt(goalMonthly));
+    events.push({ date, amount_cents: -goalMonthly, type: "expense", name: "Savings goal" });
   }
-  return {
+  const result = {
     date: context.asOf,
+    goalAnchor,
+    goalMonthly,
     lines: Array.from(lines, ([label, amount]) => ({ label, amount: toSafeNumber(amount) })),
-    end: toSafeNumber([...lines.values()].reduce((sum, amount) => sum + amount, 0n)),
+    end: summarize(context, base, events).end,
   };
+  validateReview(result);
+  return result;
 }
-export type Review = ReturnType<typeof review>;
+
+export function validateReview(value: Review) {
+  check(isIsoDate(value.date) && Number.isSafeInteger(value.end), "Check the review date and total.");
+  if (value.goalMonthly !== undefined || value.goalAnchor !== undefined) {
+    check(
+      !!value.goalAnchor &&
+        isIsoDate(value.goalAnchor) &&
+        value.goalAnchor <= value.date &&
+        value.goalMonthly !== undefined,
+      "Check the saved savings goal.",
+    );
+    bounded(value.goalMonthly);
+  }
+  const seen = new Set<string>();
+  let sum = 0n;
+  for (const { label, amount } of value.lines) {
+    check(!!label && !seen.has(label) && Number.isSafeInteger(amount), "Check the review lines.");
+    seen.add(label);
+    sum += BigInt(amount);
+  }
+  check(sum === BigInt(value.end), "Review does not reconcile.");
+}
 
 export function changes(previous: Review, next: Review) {
+  validateReview(previous);
+  validateReview(next);
   const elapsed = daysBetween(previous.date, next.date);
   check(elapsed >= 0, "The previous review is dated in the future. Check this device’s date.");
   const delta = new Map<string, bigint>();
-  for (const { label, amount } of previous.lines) delta.set(label, -BigInt(amount));
+  for (const { label, amount } of previous.lines) {
+    // The first file version named goal dates relative to the saved review.
+    const key =
+      label === "Savings goal today"
+        ? `${previous.date} · Savings goal`
+        : label === "Savings goal next month"
+          ? `${addMonthsClamped(previous.date, 1)} · Savings goal`
+          : label;
+    delta.set(key, (delta.get(key) ?? 0n) - BigInt(amount));
+  }
   for (const { label, amount } of next.lines) delta.set(label, (delta.get(label) ?? 0n) + BigInt(amount));
   const total = BigInt(next.end) - BigInt(previous.end);
   check([...delta.values()].reduce((a, b) => a + b, 0n) === total, "Review does not reconcile.");

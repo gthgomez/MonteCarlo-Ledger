@@ -1,6 +1,6 @@
 # Subscription test boundaries
 
-Billing stays disconnected from the application. No purchase button, webhook route, service credential, production database migration, or automatic provider request ships here. The test adapters are development code. They need no real account for the test suite.
+Live billing stays disconnected from the application. There is no public checkout, webhook route, service credential, production database migration, or automatic provider request. The test adapters are development code. They need no real account for the test suite.
 
 ## Exercising the contracts
 
@@ -10,6 +10,12 @@ In `web`, run `pnpm test`. For a focused rerun after compilation use
 `web/src/lib/billing/access.ts` owns the feature matrix. From the repository root run
 `node --experimental-strip-types scripts/android-tiers.mjs /path/to/MonteCarloLedger-Android`
 with Node 22.18+ to refresh the Android copy. Review any diff on both sides. Keep all existing capabilities free. Only new saved comparisons, planning, and automation can use the Plus gate. A downgrade still allows reading and exporting saved work. Pro stays disabled.
+
+## Optional practice screen
+
+Set `NEXT_PUBLIC_BILLING_LAB=demo` for both a local build and its Playwright run. In the sample ledger open **Advanced → Subscription practice**. Without the flag or outside the sample ledger, this screen is absent. Run `pnpm exec playwright test e2e/subscription-exercise.spec.ts` after building with the matching flag. The default test checks absence.
+
+The exercise starts on a fictional January 1, 2030. It uses one in-memory sample account and the shared offer and access rules. Choose a renewal period and explicitly accept the price. A checkout return stays pending until a separate simulated verification. Try abandoning a checkout or declining a payment, switching at the next renewal, signing out and restoring, canceling while prepaid, failing a renewal or refunding immediately. Read and export rights stay visible after downgrade. Leaving Advanced or resetting discards the exercise. No ledger, provider, browser storage, authentication service or payment instrument participates. This simulation cannot unlock any application feature.
 
 ## Trust and recovery
 

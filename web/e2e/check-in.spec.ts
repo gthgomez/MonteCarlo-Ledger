@@ -49,3 +49,30 @@ test("private check-in, cushion, undo, diagnostics and free continuation", async
   } else await expect(page.getByText(/Plus renews/)).toHaveCount(0);
   expect(await balance()).toBe(50000);
 });
+
+test("cash warning and transfer controls reflow at 320px with doubled text", async ({page}) => {
+  await page.setViewportSize({width:320,height:860});
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto("/");
+  await page.getByRole("button",{name:"Enter my own numbers"}).click();
+  await page.getByLabel("Money you have now ($)").fill("500");
+  await page.getByLabel("A regular bill").fill("Tuition");
+  await page.getByLabel("Bill amount ($)").fill("300");
+  await page.getByRole("button",{name:"Save and show my plan"}).click();
+  await page.getByText("Set a cash cushion",{exact:false}).click();
+  await page.getByLabel("Cash to protect").fill("250");
+  await page.getByRole("button",{name:"Update cushion and pay range"}).click();
+  await expect(page.getByText(/Saved. Check the updated estimate/)).toBeVisible();
+  await page.reload();
+  await page.getByText("Set a cash cushion",{exact:false}).waitFor();
+  await page.evaluate(()=>{document.documentElement.style.fontSize="200%"});
+  const width = () => page.evaluate(()=>document.documentElement.scrollWidth);
+  await expect.poll(width).toBe(320);
+  await openSection(page,"Money");
+  await page.getByText("Transfers between my accounts",{exact:true}).click();
+  await expect(page.getByLabel("Transfer date")).toBeVisible();
+  await expect.poll(width).toBe(320);
+  await page.getByText("Add a receipt",{exact:true}).click();
+  await expect(page.getByLabel("Final charge ($)")).toBeVisible();
+  await expect.poll(width).toBe(320);
+});

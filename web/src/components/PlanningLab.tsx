@@ -5,8 +5,25 @@ import { Button, Field, Notice, Panel, fieldClass } from "./ui";
 import { formatDollarsInput, formatMoney as money } from "../lib/money-format";
 import { SAMPLE_LEDGER_STATE } from "../lib/types";
 import { parseDollarsToCents } from "../lib/ledger-edits";
-import { changes, compareDebts, review, type Comparison, type Context, type Stress } from "../lib/planning";
-import { loadArchive, stale, writeArchive, type Archive, type Snapshot } from "../lib/planning-archive";
+import {
+  changes,
+  compareDebts,
+  review,
+  reviewCadence,
+  reviewGoal,
+  reviewUntil,
+  type Comparison,
+  type Context,
+  type Stress,
+} from "../lib/planning";
+import {
+  PLANNING_ARCHIVE_KEY,
+  loadArchive,
+  stale,
+  writeArchive,
+  type Archive,
+  type Snapshot,
+} from "../lib/planning-archive";
 
 // Fictional examples expressed in dollars. Never seed the real ledger.
 const templates = {
@@ -149,16 +166,21 @@ function Weekly({
   previous: Archive["review"];
   save: (review: Archive["review"]) => void;
 }) {
-  const [amount, setAmount] = useState(() => {
-    const previousGoal = previous?.lines.find((line) => line.label === "Savings goal today");
-    return formatDollarsInput(-(previousGoal?.amount ?? 0));
-  });
+  const [amount, setAmount] = useState(() => formatDollarsInput(reviewGoal(previous)));
+  useEffect(
+    () => setAmount(formatDollarsInput(reviewGoal(previous))),
+    [previous?.goalMonthly, previous?.date],
+  );
   const summary = React.useMemo(() => {
     try {
       const goal = parseDollarsToCents(amount);
       if (goal === null) return null;
-      const current = review(context, goal);
-      return { current, delta: previous && changes(previous, current) };
+      const current = review(context, goal, previous);
+      return {
+        current,
+        cadence: reviewCadence(previous, context.asOf),
+        delta: previous && changes(previous, current),
+      };
     } catch {
       return null;
     }
@@ -166,11 +188,12 @@ function Weekly({
   return (
     <details>
       <summary className="min-h-11 cursor-pointer font-semibold">
-        Weekly review {summary?.delta && summary.delta.weeks >= 1 && "· Ready"}
+        Weekly review {summary?.cadence.status === "due" && "· Ready"}
       </summary>
       <p className="mb-2 text-sm">
         Compare rolling 30-day schedules. As time passes, some bills and checks leave the window and others
-        enter. Enter a new monthly savings goal starting today, excluding money already scheduled.
+        enter. A new monthly savings goal starts today and keeps its payment day across reviews. Exclude money
+        already scheduled and record past transfers in the ledger.
       </p>
       <Field label="Monthly savings for this review ($)">
         <input
@@ -182,19 +205,42 @@ function Weekly({
       </Field>
       {summary ? (
         <div className="my-3 space-y-2 text-sm">
-          <p>Ending cash · {money(summary.current.end)}</p>
+          <p>
+            {summary.current.date} through {reviewUntil(summary.current.date)} · Ending cash{" "}
+            {money(summary.current.end)}
+          </p>
+          {summary.current.goalMonthly ? <p>Monthly goal started {summary.current.goalAnchor}.</p> : null}
           {summary.delta && previous && (
             <>
+              {summary.cadence.status === "expired" && (
+                <Notice>
+                  These schedules no longer overlap. Compare the historical totals below, then save today’s
+                  plan to restart weekly reviews.
+                </Notice>
+              )}
+              {summary.cadence.missed > 0 && (
+                <p>
+                  You missed {summary.cadence.missed} weekly{" "}
+                  {summary.cadence.missed === 1 ? "review" : "reviews"}. This comparison goes back to the last
+                  saved plan.
+                </p>
+              )}
               <p>
-                Change since {previous.date} ({summary.delta.weeks} full weeks) · {money(summary.delta.total)}
+                Previous plan · {previous.date} through {reviewUntil(previous.date)} · Ending cash{" "}
+                {money(previous.end)}
               </p>
+              <p>Change in ending cash · {money(summary.delta.total)}</p>
               {summary.delta.lines.length === 0 ? (
                 <p>No changes.</p>
               ) : (
                 <ul className="max-h-64 overflow-auto break-words" tabIndex={0}>
                   {summary.delta.lines.map((line) => (
                     <li key={line.label}>
-                      {line.label} · {money(line.amount)}
+                      {line.label
+                        .replace(" · scheduled-income · ", " · Pay · ")
+                        .replace(" · posted-transaction · ", " · Recorded · ")
+                        .replace(" · debt-minimum · ", " · Debt minimum · ")}{" "}
+                      · {money(line.amount)}
                     </li>
                   ))}
                 </ul>
@@ -236,12 +282,21 @@ export function PlanningLab(props: Context) {
   const worker = useRef<Worker | null>(null);
 
   useEffect(() => {
-    try {
-      setArchive(loadArchive(localStorage));
-    } catch {
-      setError("Could not open the saved demo. Existing data was left alone.");
+    function refresh(event?: StorageEvent) {
+      if (event && event.key !== null && event.key !== PLANNING_ARCHIVE_KEY) return;
+      try {
+        setArchive(loadArchive(localStorage));
+      } catch {
+        setArchive(null);
+        setError("Could not open the saved demo. Existing data was left alone.");
+      }
     }
-    return () => worker.current?.terminate();
+    refresh();
+    window.addEventListener("storage", refresh);
+    return () => {
+      worker.current?.terminate();
+      window.removeEventListener("storage", refresh);
+    };
   }, []);
 
   function cancel() {
@@ -292,10 +347,17 @@ export function PlanningLab(props: Context) {
     }
   }
 
-  function save(value: Archive) {
+  async function save(value: Archive) {
     if (!archive) return;
     try {
-      setArchive(writeArchive(localStorage, archive.raw, value));
+      if (!navigator.locks) {
+        setError("Saving comparisons requires browser support for Web Locks.");
+        return;
+      }
+      await navigator.locks.request(PLANNING_ARCHIVE_KEY, { ifAvailable: true }, lock => {
+        if (!lock) throw Error("Another tab is saving.");
+        setArchive(writeArchive(localStorage, archive.raw, value));
+      });
       setError("");
     } catch {
       setError(
