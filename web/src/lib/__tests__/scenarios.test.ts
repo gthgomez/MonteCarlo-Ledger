@@ -731,3 +731,67 @@ test("one path only supports a margin when variation is structurally impossible"
     assert.equal(result.outcome.caution, chance === 0 ? null : "sparse");
   }
 });
+
+test("payday delay keeps original draws when crossing a bill or the end of the window", () => {
+  const ledger = emptyLedger(50_000);
+  ledger.incomes = [{
+    id: "job", name: "Wages", amount_cents: 10_000, frequency: "One-time",
+    last_payday: AS_OF, next_payday: AS_OF,
+  }];
+  ledger.payments = [{
+    id: "rent", name: "Rent", amount_cents: 20_000, recurrence: "One-time", due_date: "2026-11-11",
+  }];
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, horizonDays: 7, runs: 1, seed: 0,
+    incomeVariationMin: -10, incomeVariationMax: 10, expenseVariationMin: -10, expenseVariationMax: 10,
+    surpriseProbabilityPpm: 0,
+  };
+  const original = structuredClone(ledger);
+  for (const days of [3, 7]) {
+    const delayed = evaluateIncomeDelay(ledger, AS_OF, assumptions, days);
+    assert.equal(delayed.status, "ok");
+    // Seed zero gives +6% to the original paycheck and +5% to rent.
+    assert.equal(delayed.outcome.minimumBalanceP50Cents, 50_000 - 21_000);
+    assert.equal(delayed.outcome.endingBalanceP50Cents, 50_000 - 21_000 + (days === 3 ? 10_600 : 0));
+    assert.equal(delayed.rows.length, days === 3 ? 2 : 1);
+  }
+  assert.deepEqual(ledger, original);
+});
+
+test("changing a bill across a same-day tie keeps draws and a set-aside never freezes real bills", () => {
+  const ledger = emptyLedger(100_000);
+  ledger.payments = [
+    { id: "hypothetical-set-aside", name: "Rent", amount_cents: 10_000, recurrence: "Monthly", due_day: 10 },
+    { id: "b", name: "Rent", amount_cents: 20_000, recurrence: "One-time", due_date: AS_OF },
+  ];
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, horizonDays: 7, runs: 1, seed: 0, expenseVariationMin: -10,
+    expenseVariationMax: 10, surpriseProbabilityPpm: 0,
+  };
+  const original = structuredClone(ledger);
+  const changed = evaluateBillAmount(ledger, AS_OF, assumptions, "hypothetical-set-aside", 30_000);
+  assert.equal(changed.status, "ok");
+  assert.equal(changed.outcome.endingBalanceP50Cents, 100_000 - 31_800 - 21_000);
+  const aside = evaluateMonthlySetAside(ledger, AS_OF, assumptions, 5_000);
+  assert.equal(aside.status, "ok");
+  assert.equal(aside.outcome.endingBalanceP50Cents, 100_000 - 10_600 - 21_000 - 5_000);
+  assert.deepEqual(ledger, original);
+});
+
+test("changing one of two tied bills stays paired with the same draw after a rename", () => {
+  const state = emptyLedger(50_000);
+  const bill = { id: "a", name: "Alpha", recurrence: "One-time", amount_cents: 10_000, due_date: AS_OF } as const;
+  state.payments = [bill, { ...bill, id: "b", name: "Zulu" }];
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, runs: 1, seed: 0, expenseVariationMin: -10,
+    expenseVariationMax: 10, surpriseProbabilityPpm: 0,
+  };
+  const first = evaluateBillAmount(state, AS_OF, assumptions, "a", 20_000);
+  state.payments[0].name = "Zulu Z";
+  state.payments.reverse();
+  const second = evaluateBillAmount(state, AS_OF, assumptions, "a", 20_000);
+  assert.equal(first.status, "ok");
+  assert.equal(second.status, "ok");
+  assert.equal(first.outcome.endingBalanceP50Cents, 50_000 - 21_200 - 10_500);
+  assert.deepEqual(second.outcome, first.outcome);
+});

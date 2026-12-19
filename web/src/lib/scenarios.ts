@@ -1,5 +1,5 @@
 import {
-  expand, runScenarioWithFixedEvents, sortEvents, timelineRows, type TimelineRow,
+  expand, runScenarioWithFixedEvents, sortEvents, timelineRows, type TimelineRow, type DrawSlot,
 } from "../contract/engine";
 import { ContractError } from "../contract/money";
 import { Assumptions, assumptionError, toSimulationConfig } from "./assumptions";
@@ -106,7 +106,8 @@ function outcomeFrom(
 function runBuilt(
   scenario: any,
   assumptions: Assumptions,
-  fixedOrders?: ReadonlySet<number>
+  fixedOrders?: ReadonlySet<number>,
+  slots?: readonly DrawSlot[]
 ): EvalResult {
   try {
     // A schedule with no possible random variation has an exact model low,
@@ -121,7 +122,7 @@ function runBuilt(
     let floor: number | null = null;
     const raw = runScenarioWithFixedEvents(scenario, fixedOrders ?? new Set(), (minimums) => {
       floor = canVary ? samplingFloor(minimums, assumptions.quantileNum / assumptions.quantileDen) : minimums[0];
-    });
+    }, slots);
     if (!raw.risk || !raw.forecast) {
       return fail("UNKNOWN_ERROR", "The engine returned a result without a forecast.");
     }
@@ -250,7 +251,9 @@ export function evaluateIncomeDelay(
     // The freshly built scenario is already in chronological order. Preserve
     // input order as the engine's same-day tiebreaker after changing its date.
     target.date = addDaysIso(target.date, delayDays);
-    return runBuilt(scenario, assumptions);
+    const end = addDaysIso(asOf, assumptions.horizonDays);
+    const slots = events.map((event, index) => event.date >= end ? "income" as const : index);
+    return runBuilt(scenario, assumptions, undefined, slots);
   } catch (err) {
     return fromThrown(err);
   }
@@ -269,8 +272,34 @@ export function evaluateBillAmount(
   const next = JSON.parse(JSON.stringify(state)) as LedgerState;
   const payment = next.payments.find((item) => String(item.id) === paymentId);
   if (!payment) return fail("PAYMENT_NOT_FOUND", paymentId);
+  const problem = assumptionError(assumptions);
+  if (problem) return fail("INVALID_ASSUMPTIONS", problem);
+  if (!isIsoDate(asOf)) return fail("INVALID_DATE", asOf);
   payment.amount_cents = amountCents;
-  return evaluateLedger(next, asOf, assumptions);
+  try {
+    const baseline = buildScenarioFromLedger(state, asOf, assumptions.horizonDays);
+    const scenario = buildScenarioFromLedger(next, asOf, assumptions.horizonDays, toSimulationConfig(assumptions));
+    // A changed amount can reorder bills, remove a linked minimum, or add
+    // one. Match by source and original slot instead of post-edit position.
+    const key = (event: LedgerScenarioEvent) => {
+      const source = ledgerEventSource(event);
+      return JSON.stringify([event.date, source?.kind === "debt-minimum"
+        ? ["debt", source.minimum.liability_id] : source]);
+    };
+    sortScenarioEvents(baseline.events, key);
+    const indices = new Map<string, number[]>();
+    const events: LedgerScenarioEvent[] = scenario.events;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const id = key(events[i]);
+      const queue = indices.get(id) ?? [];
+      queue.push(i);
+      indices.set(id, queue);
+    }
+    const slots = baseline.events.map((event: LedgerScenarioEvent) => indices.get(key(event))?.pop() ?? event.type);
+    return runBuilt(scenario, assumptions, undefined, slots);
+  } catch (err) {
+    return fromThrown(err);
+  }
 }
 
 /**
@@ -291,7 +320,9 @@ export function evaluateMonthlySetAside(
   }
   const next = JSON.parse(JSON.stringify(state)) as LedgerState;
   const dueDay = Number(asOf.split("-")[2]);
-  const hypotheticalId = "hypothetical-set-aside";
+  const existingIds = new Set(next.payments.map(payment => String(payment.id)));
+  let hypotheticalId = "hypothetical-set-aside";
+  for (let i = 1; existingIds.has(hypotheticalId); i++) hypotheticalId = `hypothetical-set-aside-${i}`;
   next.payments = [
     ...next.payments,
     {

@@ -430,7 +430,8 @@ function simulateOnce(
   p: any,
   rng: SplitMix64,
   fixedOrders: ReadonlySet<number>,
-  surpriseOrderStart: number
+  surpriseOrderStart: number,
+  added?: { orders: ReadonlySet<number>; rng: SplitMix64 }
 ): any {
   const scenario: InternalEvent[] = base.map((e) => ({ ...e }));
   const imin = p.income_variation_min;
@@ -442,9 +443,10 @@ function simulateOnce(
   for (const ev of scenario) {
     // Fixed amounts keep their sign and consume no draw, preserving later draws.
     if (fixedOrders.has(ev.order)) continue;
+    const source = added?.orders.has(ev.order) ? added.rng : rng;
     if (ev.type === "income") {
       if (imin !== 0 || imax !== 0) {
-        const pct = BigInt(rng.nextInt(imin, imax));
+        const pct = BigInt(source.nextInt(imin, imax));
         const scaled = scaleCentsByPercent(ev.amount, pct);
         ev.amount = scaled > 0n ? scaled : 0n;
       }
@@ -452,11 +454,11 @@ function simulateOnce(
       const cat = ev.category;
       const matched = typeof cat === "string" ? categoryRanges.get(cat) : undefined;
       if (matched !== undefined) {
-        const pct = BigInt(rng.nextInt(matched[0], matched[1]));
+        const pct = BigInt(source.nextInt(matched[0], matched[1]));
         const scaled = scaleCentsByPercent(ev.amount, pct);
         ev.amount = scaled < 0n ? scaled : 0n;
       } else if (emin !== 0 || emax !== 0) {
-        const pct = BigInt(rng.nextInt(emin, emax));
+        const pct = BigInt(source.nextInt(emin, emax));
         const scaled = scaleCentsByPercent(ev.amount, pct);
         ev.amount = scaled < 0n ? scaled : 0n;
       }
@@ -521,10 +523,32 @@ function validateSimulationParams(p: any): void {
   simInt(p, "reserve_cents", "INVALID_AMOUNT", 0, Number.MAX_SAFE_INTEGER);
 }
 
+// Adapter-only pairing. An index is the matching event in the new scenario.
+// A missing event consumes its former draw without affecting cash. Extra
+// events use a separate stream to keep the original surprise checks paired.
+export type DrawSlot = number | "income" | "expense" | "adjustment";
+
+function pairedInputs(base: InternalEvent[], slots: readonly DrawSlot[], asOf: Date, seed: number) {
+  const remaining = new Map(base.map(event => [event.order, event]));
+  const events = slots.map((slot, index): InternalEvent => {
+    if (typeof slot !== "number") {
+      return { type: slot, amount: 0n, date: asOf, order: -index - 1, name: "", sequence: 0 };
+    }
+    const event = remaining.get(slot);
+    if (!event) throw new ContractError("SCHEMA_INVALID", "Unmatched comparison event");
+    remaining.delete(slot);
+    return event;
+  });
+  events.push(...remaining.values());
+  const added = { orders: new Set(remaining.keys()), rng: new SplitMix64(BigInt(seed) ^ (1n << 63n)) };
+  return { events, added };
+}
+
 function runExpandedScenario(
   scenario: any,
   fixedOrders?: ReadonlySet<number>,
-  onMinimums?: (sortedMinimums: readonly number[]) => void
+  onMinimums?: (sortedMinimums: readonly number[]) => void,
+  slots?: readonly DrawSlot[]
 ): any {
   const { events, asOf, horizon, windowEnd } = expand(scenario);
   const base = sortEvents(events);
@@ -575,12 +599,15 @@ function runExpandedScenario(
   }
 
   const rng = new SplitMix64(p.seed);
+  const paired = slots && pairedInputs(base, slots, asOf, p.seed);
   const endings: number[] = [];
   const minimums: number[] = [];
   let negativeRuns = 0;
 
   for (let r = 0; r < p.runs; r++) {
-    const outcome = simulateOnce(base, start, asOf, horizon, windowEnd, p, rng, fixed, surpriseOrderStart);
+    const outcome = simulateOnce(
+      paired?.events ?? base, start, asOf, horizon, windowEnd, p, rng, fixed, surpriseOrderStart, paired?.added
+    );
     endings.push(outcome.ending_balance_cents);
     minimums.push(outcome.minimum_balance_cents);
     if (outcome.first_negative_date !== null) {
@@ -626,9 +653,10 @@ export function runScenario(scenario: any): any {
 export function runScenarioWithFixedEvents(
   scenario: any,
   fixedOrders: ReadonlySet<number>,
-  onMinimums?: (sortedMinimums: readonly number[]) => void
+  onMinimums?: (sortedMinimums: readonly number[]) => void,
+  slots?: readonly DrawSlot[]
 ): any {
-  return runExpandedScenario(scenario, fixedOrders, onMinimums);
+  return runExpandedScenario(scenario, fixedOrders, onMinimums, slots);
 }
 
 export function runScenarioSafe(scenario: any): any {
