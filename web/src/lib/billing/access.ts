@@ -36,12 +36,15 @@ export class AccountSession {
   private account: string | null = null;
   private epoch = 0;
   private cache: Access | null = null;
+  // An authoritative empty response clears rights, not replay protection.
+  private highestRevision = 0;
   private received = 0;
   private readonly elapsed: () => number;
   constructor(elapsed = () => performance.now()) { this.elapsed = elapsed; }
 
   signIn(authenticatedSubject: string | null) {
     this.account = authenticatedSubject;
+    this.highestRevision = 0;
     this.cache = null;
     this.epoch++;
   }
@@ -56,7 +59,9 @@ export class AccountSession {
       this.cache = null;
       return;
     }
-    if (access.account !== this.account || access.revision <= (this.cache?.revision ?? 0)) return;
+    if (access.account !== this.account || !Number.isSafeInteger(access.revision) ||
+        access.revision <= this.highestRevision) return;
+    this.highestRevision = access.revision;
     this.cache = { ...access };
     this.received = started;
   }
