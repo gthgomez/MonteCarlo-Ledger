@@ -1,0 +1,38 @@
+import { expect, test } from "@playwright/test";
+import { openSection } from "./helpers/nav";
+import { LEDGER_STORAGE_KEY, TRANSFER_STORAGE_KEY } from "../src/lib/persistence";
+
+test("offline transfer, edit, undo and reopen preserve ledger bytes", async ({ page }) => {
+  await page.goto("/");
+  await openSection(page, "Money");
+  const panel = page.getByText("Transfers between my accounts", { exact: true });
+  await expect(panel).toHaveCount(0);
+  await page.getByRole("button", { name: "Home", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Enter my own numbers" }).click();
+  await page.getByLabel("Money you have now ($)").fill("400");
+  await page.getByRole("button", { name: "Save and show my plan" }).click();
+  await openSection(page, "Money");
+  await panel.click();
+  const read = (key: string) => page.evaluate(k => localStorage.getItem(k), key);
+  const original = await read(LEDGER_STORAGE_KEY);
+  await page.context().setOffline(true);
+  await page.getByLabel("From account").fill("Checking");
+  await page.getByLabel("To account").fill("Savings");
+  await page.getByLabel("Transferred ($)").fill("80.03");
+  await page.getByRole("button", { name: "Record transfer" }).dblclick();
+  await expect(page.getByText(/Checking → Savings · \$80.03/)).toBeVisible();
+  expect(JSON.parse((await read(TRANSFER_STORAGE_KEY))!).entries).toHaveLength(1);
+  expect(await read(LEDGER_STORAGE_KEY)).toBe(original);
+  await page.getByRole("button", { name: "Edit transfer 1" }).click();
+  await page.getByLabel("Transferred ($)").fill("90.25");
+  await page.getByRole("button", { name: "Save transfer edit" }).click();
+  await expect(page.getByText(/Checking → Savings · \$90.25/)).toBeVisible();
+  await page.getByRole("button", { name: "Undo last transfer change" }).click();
+  await expect(page.getByText(/Checking → Savings · \$80.03/)).toBeVisible();
+  await page.context().setOffline(false);
+  await page.reload();
+  await openSection(page, "Money");
+  await panel.click();
+  await expect(page.getByText(/Checking → Savings · \$80.03/)).toBeVisible();
+  expect(await read(LEDGER_STORAGE_KEY)).toBe(original);
+});
