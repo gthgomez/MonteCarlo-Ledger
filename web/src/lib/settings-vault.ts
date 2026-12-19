@@ -28,15 +28,6 @@ export type SettingsProfilePushResult =
   | { ok: true; revision: number; profileVaultId: string; ancestryPersisted: boolean }
   | { ok: false; profileVaultId: string; error: string; conflict: boolean };
 
-async function readError(res: Response): Promise<string> {
-  try {
-    const data = await res.json();
-    return typeof data?.error === "string" ? data.error : `HTTP_${res.status}`;
-  } catch {
-    return `HTTP_${res.status}`;
-  }
-}
-
 export async function pullSettingsProfile(
   vaultId: string,
   passphrase: string
@@ -47,6 +38,7 @@ export async function pullSettingsProfile(
 
   const keys = await deriveVaultKeys(passphrase, metadata.kdf_salt_b64);
   const res = await fetch(`/api/vault/${encodeURIComponent(profileVaultId)}`, {
+    redirect: "error",
     method: "GET",
     headers: { Authorization: `Bearer ${keys.authToken}` },
     cache: "no-store",
@@ -56,7 +48,7 @@ export async function pullSettingsProfile(
     return {
       status: "unreadable",
       profileVaultId,
-      error: `Saved financial settings could not be downloaded (${await readError(res)}).`,
+      error: `Saved financial settings could not be downloaded (HTTP ${res.status}).`,
     };
   }
   const data = await res.json();
@@ -121,6 +113,7 @@ export async function pushSettingsProfile(
 
     if (!existing) {
       const res = await fetch("/api/vault", {
+        redirect: "error",
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -144,7 +137,7 @@ export async function pushSettingsProfile(
           ok: false,
           profileVaultId,
           conflict: false,
-          error: `Financial settings could not be created (${await readError(res)}).`,
+          error: `Financial settings could not be created (HTTP ${res.status}).`,
         };
       }
       const data = await res.json();
@@ -169,6 +162,7 @@ export async function pushSettingsProfile(
     }
 
     const res = await fetch(`/api/vault/${encodeURIComponent(profileVaultId)}`, {
+      redirect: "error",
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
@@ -202,7 +196,7 @@ export async function pushSettingsProfile(
         ok: false,
         profileVaultId,
         conflict: false,
-        error: `Financial settings could not be updated (${await readError(res)}).`,
+        error: `Financial settings could not be updated (HTTP ${res.status}).`,
       };
     }
     const data = await res.json();

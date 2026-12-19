@@ -591,3 +591,36 @@ for (const due of ["2027-03-10", "2027-03-14"]) {
     });
   });
 }
+
+test("vault requests reject redirects, limit upload fields and redact unexpected server text", async () => {
+  await withServer(async server => {
+    const passphrase = "fixture-only passphrase";
+    const storage = new FakeStorage();
+    const ledger = mutateState(0);
+    ledger.transactions[2].description = "Fixture merchant 837";
+    const requests: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      assert.equal(init?.redirect, "error");
+      requests.push(String(init?.method));
+      assert.match(String(input), /^\/api\/vault(\/|$)/);
+      if (init?.body) {
+        const raw = String(init.body);
+        const fields = Object.keys(JSON.parse(raw)).sort();
+        const common = ["ciphertext_b64", "kdf_salt_b64", "nonce_b64"];
+        const extra = init.method === "POST" ? ["auth_token", "vault_id"] : ["expected_revision"];
+        assert.deepEqual(fields, [...common, ...extra].sort());
+        assert.equal(raw.includes("Fixture merchant 837"), false);
+        assert.equal(raw.includes(passphrase), false);
+      }
+      return server.fetchImpl(input, init);
+    };
+    await pushVault("isolated", passphrase, ledger, { storage });
+    await pushVault("isolated", passphrase, ledger, { storage });
+    assert.deepEqual(requests, ["GET","POST","GET","PUT"]);
+    const restored = await pullVault("isolated", passphrase, undefined, { storage: new FakeStorage() });
+    assert.deepEqual(restored.state, ledger);
+    globalThis.fetch = async () => Response.json({ error: "private fixture" }, { status: 503 });
+    await assert.rejects(pushVault("isolated", passphrase, ledger, { storage }),
+      {message: "Vault metadata unavailable (HTTP 503)"});
+  });
+});
