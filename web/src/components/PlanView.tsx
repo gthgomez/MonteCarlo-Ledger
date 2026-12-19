@@ -27,6 +27,7 @@ import {
   evaluateIncomeDelay,
   evaluateMonthlySetAside,
   evaluatePurchase,
+  planningMarginCents,
   type EvalResult,
   type ModelOutcome,
 } from "@/lib/scenarios";
@@ -84,6 +85,16 @@ function comparisonRows(
       to: formatCautiousSpend(compared.safeSpendCents, compared.reserveCents),
       requiresGuidance: true,
     });
+    const before = planningMarginCents(base);
+    const after = planningMarginCents(compared);
+    if (before !== base.safeSpendCents || after !== compared.safeSpendCents) {
+      rows.push({
+        label: "Planning margin after reserve and sampling uncertainty",
+        from: before === null ? "Unknown" : formatMoney(before),
+        to: after === null ? "Unknown" : formatMoney(after),
+        requiresGuidance: true,
+      });
+    }
     if (base.reserveCents > 0) {
       rows.push({
         label: "Modeled chance of dipping below reserve",
@@ -181,7 +192,7 @@ function Compare({
           ? ` First obligation on or after the purchase date — ${firstBill.name}, ${formatMoney(-firstBill.amount_cents)} on ${formatDateLabel(firstBill.date)}.`
           : " No bill or debt minimum is scheduled from this date through the end of the plan.")}
       </p>
-      {showGuidance && compared.caution && <Notice tone="warning">{spendingCaution(compared)}</Notice>}
+      {showGuidance && spendingCaution(compared) && <Notice tone="warning">{spendingCaution(compared)}</Notice>}
       {note && <p className="mt-3 text-sm text-muted">{note}</p>}
       {onKeep && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -266,7 +277,7 @@ function PlanBaseline({ base, showGuidance }: { base: ModelOutcome; showGuidance
             </div>
           )}
         </dl>
-        {showGuidance && base.caution && <Notice tone="warning">{spendingCaution(base)}</Notice>}
+        {showGuidance && spendingCaution(base) && <Notice tone="warning">{spendingCaution(base)}</Notice>}
         {!showGuidance && (
           <p className="mt-3 text-sm text-muted">
             Modeled risk and the cautious amount stay hidden until the schedule has usable bill dates.

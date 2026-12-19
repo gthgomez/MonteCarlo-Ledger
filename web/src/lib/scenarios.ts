@@ -43,6 +43,19 @@ export interface ModelOutcome {
   contractVersion: string;
 }
 
+/** Use the least headroom supported by the exact schedule, point estimate
+ * and lower sampling bound. The contract point estimate already deducts the
+ * reserve. Avoid unsafe integer differences at the edge of the money domain. */
+export function planningMarginCents(outcome: ModelOutcome): number | null {
+  if (outcome.samplingFloorCents === null) return null;
+  const margin = Math.min(
+    outcome.safeSpendCents,
+    outcome.projectedLowCents - outcome.reserveCents,
+    outcome.samplingFloorCents - outcome.reserveCents,
+  );
+  return Number.isSafeInteger(margin) ? margin : null;
+}
+
 export interface EvaluatedTimelineRow extends TimelineRow {
   source?: LedgerEventSource;
 }

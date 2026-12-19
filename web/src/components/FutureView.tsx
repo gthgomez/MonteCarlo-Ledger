@@ -113,7 +113,7 @@ export function FutureView({
               : "Exact schedule stays at or above zero"}
           </p>
 
-          {showGuidance && outcome.caution && <Notice tone="warning">{spendingCaution(outcome)}</Notice>}
+          {showGuidance && spendingCaution(outcome) && <Notice tone="warning">{spendingCaution(outcome)}</Notice>}
           {isNonDefaultRank && (
             <Notice tone="warning" title="This is not the cautious P10 amount">
               You selected rank {outcome.quantileNum}/{outcome.quantileDen}. About{" "}

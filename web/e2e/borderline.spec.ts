@@ -38,3 +38,31 @@ test("MC-F10 withholds a positive sampled margin and a purchase explains the fir
   await expect(page.getByText(/First obligation on or after/)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("montecarlo_ledger_state_v2"))).toBe(JSON.stringify(ledger));
 });
+
+test("optimistic variation cannot increase room for competing goals beyond scheduled cash", async ({ page }) => {
+  const ledger = {
+    version: "2.3", current_balance_cents: 50_000, updated_at: "2027-02-01T12:00:00Z",
+    transactions: [{ id: "cash", type: "Adjustment", amount_cents: 50_000, date: "2027-02-01" }],
+    payments: [{ id: "bill", name: "Rent", recurrence: "One-time", amount_cents: 30_000, due_date: "2027-02-02" }],
+    liabilities: [], incomes: [], bill_occurrences: [],
+  };
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, reserveCents: 15_000, expenseVariationMin: -20, expenseVariationMax: -20,
+    surpriseProbabilityPpm: 0,
+  };
+  await page.clock.setFixedTime(new Date("2027-02-01T12:00:00Z"));
+  await page.addInitScript(({ ledger, assumptions }) => {
+    localStorage.setItem("montecarlo_ledger_state_v2", JSON.stringify(ledger));
+    localStorage.setItem("montecarlo_financial_assumptions", JSON.stringify(assumptions));
+  }, { ledger, assumptions });
+  await page.goto("/");
+  const hero = page.getByRole("heading", { name: "Model estimate exceeds the schedule" }).locator("..");
+  await expect(hero).toContainText("$110.00");
+  await expect(hero).toContainText("leaves only $50.00 above your $150.00 reserve");
+  await expect(page.getByText(/you could spend|Within your plan/i)).toHaveCount(0);
+  await openSection(page, "Budget");
+  await page.getByText("Can I set money aside for two goals?").click();
+  await page.getByLabel("First goal ($)").fill("35");
+  await page.getByLabel("Second goal ($, optional)").fill("25");
+  await expect(page.getByText(/Estimated gap after both goals and reserve.*\$10\.00/)).toBeVisible();
+});

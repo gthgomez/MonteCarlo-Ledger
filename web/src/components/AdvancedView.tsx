@@ -263,7 +263,7 @@ export function AdvancedView({
       </Panel>
 
       {outcome && (showGuidance ? <Panel title="Technical result" lede="These fields are the engine output for the assumptions currently applied. They are estimates.">
-        {outcome.caution && <Notice tone="warning">{spendingCaution(outcome)}</Notice>}
+        {spendingCaution(outcome) && <Notice tone="warning">{spendingCaution(outcome)}</Notice>}
         <dl className="grid grid-cols-1 gap-3 break-words text-sm sm:grid-cols-2">
           <div>
             <dt className="text-muted">As of</dt>

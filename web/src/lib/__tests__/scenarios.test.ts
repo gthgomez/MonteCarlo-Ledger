@@ -12,7 +12,9 @@ import {
   evaluateMonthlySetAside,
   evaluatePurchase,
   samplingFloor,
+  planningMarginCents,
 } from "../scenarios";
+import { spendingCaution } from "../present";
 import { LedgerState, SAMPLE_LEDGER_STATE } from "../types";
 
 const AS_OF = "2026-11-10";
@@ -846,4 +848,22 @@ test("adding or removing a linked minimum shortfall preserves the next bill's dr
   assert.equal(removed.status, "ok");
   assert.equal(removed.outcome.projectedLowCents, 60_000);
   assert.equal(removed.outcome.endingBalanceP50Cents, 100_000 - 31_500 - 10_600);
+});
+
+test("optimistic expense assumptions cannot increase planning room beyond the schedule", () => {
+  const ledger = emptyLedger(50_000);
+  ledger.payments = [{ id: "rent", name: "Rent", recurrence: "One-time", amount_cents: 30_000, due_date: AS_OF }];
+  const result = evaluateLedger(ledger, AS_OF, {
+    ...DEFAULT_ASSUMPTIONS, reserveCents: 15_000, expenseVariationMin: -20, expenseVariationMax: -20,
+    surpriseProbabilityPpm: 0,
+  });
+  assert.equal(result.status, "ok");
+  const outcome = result.outcome;
+  assert.equal(outcome.safeSpendCents, 11_000);
+  assert.equal(planningMarginCents(outcome), 5_000);
+  assert.match(spendingCaution(outcome)!, /scheduled low.*only \$50\.00 above your \$150\.00 reserve/);
+  assert.equal(planningMarginCents({ ...outcome, samplingFloorCents: 15_025 }), 25);
+  assert.equal(planningMarginCents({ ...outcome, samplingFloorCents: 14_999 }), -1);
+  assert.equal(planningMarginCents({ ...outcome, samplingFloorCents: null }), null);
+  assert.equal(planningMarginCents({ ...outcome, safeSpendCents: 123 }), 123);
 });

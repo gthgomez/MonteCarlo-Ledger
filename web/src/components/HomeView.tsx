@@ -38,6 +38,7 @@ import { Button, Explain, fieldClass, Notice, StatusChip } from "./ui";
 export interface HomeForecast {
   copy: PositionCopy;
   warning: string | null;
+  planningMargin: number | null;
   nextPayday: { date: string; name: string; amount_cents: number } | null;
   startingBalanceCents: number;
   safeSpendCents: number | null;
@@ -103,6 +104,7 @@ function ForecastBody({
   const {
     copy,
     warning,
+    planningMargin,
     nextPayday,
     startingBalanceCents,
     safeSpendCents,
@@ -129,7 +131,11 @@ function ForecastBody({
     ? hasReserve
       ? "Gap to your safety reserve"
       : "Modeled cash shortfall"
-    : warning ? "Hold off on extra spending" : cautiousAmountHeading(quantileNum, quantileDen);
+    : warning && (planningMargin === null || planningMargin <= 0)
+      ? "Hold off on extra spending"
+      : safeSpendCents !== null && safeSpendCents > plannedLowCents - reserveCents
+        ? "Model estimate exceeds the schedule"
+        : cautiousAmountHeading(quantileNum, quantileDen);
   const spendDetail = warning ?? (hasGap
     ? hasReserve
       ? `There’s no room for extra spending in this estimate. Going below your ${formatMoney(reserveCents)} reserve does not necessarily mean going below zero.`
@@ -374,7 +380,9 @@ function ForecastBody({
             <div className="mt-1 space-y-1 text-[11.5px] leading-snug text-ink">
               <p>{copy.lead}</p>
               <p className="text-muted">
-                {warning ? "This estimate may leave too little for your reserve." : `This ${horizonDays}-day estimate keeps ${formatMoney(reserveCents)} as your reserve.`} Technical name:{" "}
+                {warning && (planningMargin === null || planningMargin <= 0)
+                  ? "This estimate may leave too little for your reserve."
+                  : `This ${horizonDays}-day estimate keeps ${formatMoney(reserveCents)} as your reserve.`} Technical name:{" "}
                 {copy.technicalName}.
               </p>
               <p className="text-muted">{copy.caution}</p>
