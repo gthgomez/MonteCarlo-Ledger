@@ -18,6 +18,7 @@ export interface Access {
   interval: Interval;
   until: number; // exclusive, epoch milliseconds
   checked: number;
+  serverTime: number; // issue time on the latest authenticated read
 }
 
 export const maxOfflineMs = 24 * 60 * 60 * 1000;
@@ -62,6 +63,6 @@ export class AccountSession {
 
   can(feature: string) {
     const elapsed = Math.floor(this.elapsed() - this.received);
-    return allows(feature, this.account, this.cache, (this.cache?.checked ?? 0) + elapsed);
+    return allows(feature, elapsed < 0 ? null : this.account, this.cache, (this.cache?.serverTime ?? 0) + elapsed);
   }
 }

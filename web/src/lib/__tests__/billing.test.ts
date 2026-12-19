@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Stripe from "stripe";
+import { TestIdentity } from "../billing/identity";
 import { AccountSession, maxOfflineMs, matrix, type Access } from "../billing/access";
 import { TestSubscriptions, type Receipt } from "../billing/receipts";
 import { StripeTest } from "../billing/stripe-test";
@@ -20,7 +21,7 @@ test("guest, sign-in, offline expiry, switch, sign-out and replay", async () => 
   for (const feature of matrix.free) assert.ok(session.can(feature));
   assert.ok(!session.can("payoff"));
   session.signIn("a");
-  const response: Access = { ...example, checked: 100, revision: 1 };
+  const response: Access = { ...example, checked: 100, serverTime: 100, revision: 1 };
   await session.restore(async () => response);
   assert.ok(session.can("payoff"));
   assert.ok(!session.can("bank"));
@@ -189,4 +190,71 @@ test("Play test receipt requires account binding and current verified state", as
   assert.equal(await restore("a"), false);
   await assert.rejects(db.require("a","weeklyReview"));
   await db.require("a","export");
+});
+
+test("fresh authentication, recovery after restart, re-link isolation and identity erasure", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "identity-"));
+  let now = 100;
+  const file = join(dir, "local.identity-test.db");
+  const proofs = new Map<string,string>();
+  function issue(subject: string) {
+    const key = crypto.randomUUID();
+    proofs.set(key, subject);
+    return key;
+  }
+  const open = () => TestIdentity.open(file, async proof => {
+    const subject = proofs.get(proof);
+    if (!subject || !proofs.delete(proof)) throw Error("Fresh proof required");
+    return subject;
+  }, () => now);
+  let auth = await open();
+  const db = await TestSubscriptions.open(join(dir, "local.billing-test.db"), () => now);
+  t.after(() => {auth.close(); db.close(); rmSync(dir, {recursive:true});});
+  const ticket = issue("first");
+  await assert.rejects(auth.signIn(ticket));
+  await assert.rejects(auth.signIn(ticket, true));
+  const a = await auth.signIn(issue("first"), true);
+  const b = await auth.signIn(issue("other"), true);
+  const account = auth.account(a);
+  assert.notEqual(auth.account(b), account);
+  await db.refresh("stripe", example.purchase, async () => ({...example, account}));
+  await assert.rejects(db.require(auth.account(b), "payoff"));
+  await assert.rejects(auth.linkRecovery(a, issue("first"), issue("other")));
+  await assert.rejects(auth.linkRecovery(a, issue("other"), issue("new")));
+  await auth.linkRecovery(a, issue("first"), issue("backup"));
+  auth.signOut(a);
+  assert.throws(() => auth.account(a));
+  auth.close();
+  auth = await open();
+  const recovered = await auth.signIn(issue("backup"));
+  assert.equal(auth.account(recovered), account);
+  await db.require(auth.account(recovered), "payoff");
+  now += 30 * 60_000;
+  assert.throws(() => auth.account(recovered));
+  const reauth = await auth.signIn(issue("first"));
+  const secondDevice = await auth.signIn(issue("backup"));
+  await assert.rejects(auth.erase(reauth, issue("first"), false));
+  await assert.rejects(auth.erase(reauth, issue("other"), true));
+  await auth.erase(reauth, issue("first"), true);
+  assert.throws(() => auth.account(secondDevice));
+  await assert.rejects(auth.signIn(issue("backup")));
+  await assert.rejects(auth.signIn(issue("first")));
+  await db.require(account, "payoff"); // deleting identity does not cancel provider
+  await db.require("", "export");
+});
+
+test("a fresh device cannot restart an old lease by restoring stale data", async () => {
+  const client = new AccountSession(() => 0);
+  client.signIn("a");
+  const stale = { ...example, revision: 1, checked: 10, serverTime: maxOfflineMs + 10 };
+  await client.restore(async () => stale);
+  assert.ok(!client.can("payoff"));
+  const renewed = { ...stale, revision: 2, checked: stale.serverTime };
+  await client.restore(async () => renewed);
+  assert.ok(client.can("payoff"));
+  const old = client.restore(async () => ({ ...renewed, revision: 3 }));
+  await client.restore(async () => ({ ...renewed, status: "refunded", revision: 4 }));
+  await old;
+  assert.ok(!client.can("payoff"));
+  assert.ok(client.can("readSaved"));
 });

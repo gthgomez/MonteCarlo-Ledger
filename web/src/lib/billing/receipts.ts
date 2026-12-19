@@ -3,7 +3,7 @@
 import { createClient, type Client } from "@libsql/client";
 import { allows, type Access } from "./access";
 
-export type Receipt = Omit<Access, "revision" | "checked"> & {
+export type Receipt = Omit<Access, "revision" | "checked" | "serverTime"> & {
   provider: "stripe" | "play";
   purchase: string; // opaque reference, never a Play token
 };
@@ -59,11 +59,12 @@ export class TestSubscriptions {
       sql: `SELECT status, interval, until, checked, revision FROM subscriptions WHERE account=?
         ORDER BY until DESC, checked DESC`, args: [account],
     });
+    const now = this.now();
+    const revision = rows.reduce((sum, item) => sum + Number(item.revision), 0);
     const records = rows.map(row => ({
-      account, revision: rows.reduce((sum, item) => sum + Number(item.revision), 0), until: Number(row.until), checked: Number(row.checked),
+      account, revision, serverTime: now, until: Number(row.until), checked: Number(row.checked),
       status: row.status as Access["status"], interval: row.interval as Access["interval"],
     }));
-    const now = this.now();
     return records.find(r => allows("saveComparison", account, r, now)) ?? records[0] ?? null;
   }
 
