@@ -22,7 +22,7 @@ export function SubscriptionExercise() {
         <p className="font-semibold">{date(now)} · {plus ? "Sample Plus" : "Free"} · {state.notice}</p>
         <p>Read saved results and export {permitted(state, "readSaved") && permitted(state, "export") ? "available" : "unavailable"}.</p>
         {signedIn && receipt && <p>
-          {receipt.interval === "year" ? "Annual" : "Monthly"} plan · {receipt.status} · {" "}
+          {receipt.interval === "year" ? "Annual" : "Monthly"} plan · {receipt.status} ·{" "}
           {receipt.status === "active" ? "Renews" : plus ? "Ends" : "Ended"} {date(receipt.until)}
           {receipt.status === "active" && " · " + offers[change ?? receipt.interval].label}
         </p>}

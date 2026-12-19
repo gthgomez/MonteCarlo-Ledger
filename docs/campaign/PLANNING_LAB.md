@@ -53,8 +53,8 @@ The unit tests run through `pnpm test`.
 - Browser storage key `montecarlo_demo_planning_v1` holds up to 20 snapshots
   plus a review, limited to 500,000 JSON characters. Storage and export are
   plaintext. Neither the vault nor ledger backup includes them. Concurrent
-  changes detected before writing require a reload. The read and write are
-  separate browser operations. Do not promote this prototype to real plans
+  changes detected before writing require a reload. Saves and opt-out use an exclusive Web Lock. Browsers without
+  Web Locks can inspect existing results but cannot save changes. Do not promote this prototype to real plans
   before profile isolation, atomic conflict handling, free read and export
   after downgrade, and device qualification.
 - The unmounted `householdResearch` prototype isolates a single household

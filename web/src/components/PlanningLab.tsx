@@ -347,10 +347,17 @@ export function PlanningLab(props: Context) {
     }
   }
 
-  function save(value: Archive) {
+  async function save(value: Archive) {
     if (!archive) return;
     try {
-      setArchive(writeArchive(localStorage, archive.raw, value));
+      if (!navigator.locks) {
+        setError("Saving comparisons requires browser support for Web Locks.");
+        return;
+      }
+      await navigator.locks.request(PLANNING_ARCHIVE_KEY, { ifAvailable: true }, lock => {
+        if (!lock) throw Error("Another tab is saving.");
+        setArchive(writeArchive(localStorage, archive.raw, value));
+      });
       setError("");
     } catch {
       setError(
