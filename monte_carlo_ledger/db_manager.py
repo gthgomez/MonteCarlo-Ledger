@@ -1308,6 +1308,50 @@ def mark_occurrence_paid(occurrence_id: int, transaction_id: int):
             raise ValueError(f"Transaction {transaction_id} is already linked to another bill occurrence.")
         _set_occurrence_paid(conn, occurrence_id, transaction_id)
 
+def list_settlements() -> List[Dict[str, Any]]:
+    """Only linked settlements can be safely undone together with their debit."""
+    with get_db_connection() as conn:
+        rows = conn.execute("""
+            SELECT o.id AS occurrence_id, o.transaction_id, o.payment_id, p.name,
+                   o.due_date, t.amount, t.date, t.description
+            FROM bill_occurrences o
+            JOIN payments p ON o.payment_id = p.id
+            JOIN transactions t ON o.transaction_id = t.id
+            WHERE o.paid = 1
+            ORDER BY t.date DESC, t.id DESC
+        """)
+        return [dict(row) for row in rows]
+
+
+def undo_occurrence_payment(occurrence_id: int, transaction_id: int) -> None:
+    """Undo an erroneous settlement, never an actual refund.
+
+    Compare the transaction ID under a write lock so duplicate attempts
+    cannot erase a later re-payment of the same slot.
+    """
+    with get_db_connection() as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        occ = _settlement_occurrence(conn, occurrence_id)
+        if not occ or not occ["paid"] or occ["transaction_id"] != transaction_id:
+            raise ValueError("Settlement changed or already undone.")
+        txn = conn.execute("SELECT * FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
+        domain_rules.validate_occurrence_link(occ, txn)
+        ledger, cached = read_balance_consistency(conn)
+        if ledger != cached:
+            raise ValueError("Reconcile the balance before undoing a payment.")
+        conn.execute(
+            "UPDATE bill_occurrences SET paid = 0, transaction_id = NULL WHERE id = ?",
+            (occurrence_id,),
+        )
+        conn.execute("DELETE FROM transactions WHERE id = ?", (transaction_id,))
+        conn.execute(
+            "UPDATE settings SET value = ? WHERE key = 'current_balance'",
+            (ledger - txn["amount"],),
+        )
+        if read_balance_consistency(conn) != (ledger - txn["amount"],) * 2:
+            raise ValueError("Could not reconcile the payment reversal.")
+
+
 def get_next_unpaid_occurrence(payment_id: int) -> Optional[BillOccurrence]:
     """Finds the next unpaid occurrence for a payment."""
     with get_db_connection() as conn:
