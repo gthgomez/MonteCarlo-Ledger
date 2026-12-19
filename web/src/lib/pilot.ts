@@ -99,9 +99,8 @@ export function economics(rows:Sale[], hosting:number, acquisition:number, mode:
     if (row.first !== (previous === undefined)) throw Error("Expected one initial settlement per customer");
     latest.set(row.customer, row.time);
     const paid = row.paidCents > row.refundCents;
-    if (row.first) {
-      if (paid) people.set(row.customer, row.renewalDue);
-    } else if (people.get(row.customer) && !observedRenewal.has(row.customer)) {
+    if (paid && !people.has(row.customer)) people.set(row.customer, row.first && row.renewalDue);
+    if (!row.first && people.get(row.customer) && !observedRenewal.has(row.customer)) {
       // Even a fully refunded renewal closes the first renewal observation.
       observedRenewal.add(row.customer);
       if (paid) renewed++;

@@ -54,5 +54,8 @@ test("a missing start or ambiguous renewal order requires reconciliation", () =>
   assert.throws(() => economics([next],0,0,"synthetic"), /initial/);
   assert.throws(() => economics([first,{...first,id:"X",time:3}],0,0,"synthetic"), /initial/);
   assert.throws(() => economics([first,next,{...next,id:"C"}],0,0,"synthetic"), /order/);
-  assert.equal(economics([{...first,refundCents:499},next],0,0,"synthetic").eligible,0);
+  const recovered = economics([{...first,refundCents:499},next],0,0,"synthetic");
+  assert.equal(recovered.eligible,0);
+  assert.equal(recovered.payers,1);
+  assert.deepEqual(recovered.firstFive,["P01"]);
 });
