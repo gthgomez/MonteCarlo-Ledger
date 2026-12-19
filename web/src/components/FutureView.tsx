@@ -41,7 +41,7 @@ export function FutureView({
   return (
     <div className="space-y-6">
       {assumptionsChanged && (
-        <Notice tone="warning">These results use settings you changed under Advanced.</Notice>
+        <Notice tone="warning">These estimates use your saved forecast settings.</Notice>
       )}
 
       <section aria-labelledby="future-exact-heading" className="mg-glass overflow-hidden">

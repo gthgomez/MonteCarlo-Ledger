@@ -151,7 +151,7 @@ function ForecastBody({
   return (
     <>
       {assumptionsChanged && (
-        <Notice tone="warning">These results use assumptions you changed under Advanced. They are still estimates.</Notice>
+        <Notice tone="warning">These estimates use your saved forecast settings.</Notice>
       )}
       {!isDefaultRank && (
         <Notice tone="warning" title="This is not the cautious P10 amount">

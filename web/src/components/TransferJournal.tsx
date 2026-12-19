@@ -92,7 +92,7 @@ export function TransferJournal({ ledger, asOf }: { ledger: string; asOf: string
       <p className="my-3 text-sm text-muted">Stored unencrypted in this browser only. Replacing or resetting the ledger clears this list. Export it separately before a restore. Use nicknames, never account numbers.</p>
       {history && <fieldset disabled={saving} className="min-w-0 space-y-3">
         <form ref={form} key={editing ?? "new"} className="grid gap-3 sm:grid-cols-2" onSubmit={submit} autoComplete="off">
-          <label>From account<input className={fieldClass} name="from" maxLength={40} required defaultValue={current?.from} /></label>
+          <label>From account<input className={fieldClass} name="from" autoFocus={current !== undefined} maxLength={40} required defaultValue={current?.from} /></label>
           <label>To account<input className={fieldClass} name="to" maxLength={40} required defaultValue={current?.to} /></label>
           <label>Transferred ($)<input className={fieldClass} name="amount" inputMode="decimal" required defaultValue={current && formatDollarsInput(current.cents)} /></label>
           <label>Transfer date<input className={fieldClass} name="date" type="date" required max={asOf} defaultValue={current?.date ?? asOf} /></label>
@@ -109,7 +109,6 @@ export function TransferJournal({ ledger, asOf }: { ledger: string; asOf: string
             <Button variant="quiet" disabled={!!current} onClick={() => {
               setEditing(i);
               setMessage("");
-              requestAnimationFrame(() => form.current?.querySelector("input")?.focus());
             }}>Edit transfer {i + 1}</Button>
             <Button variant="quiet" disabled={!!current} onClick={() => {
               if (window.confirm("Remove this transfer from local history?")) void write(history.entries.filter((_, index) => index !== i));
