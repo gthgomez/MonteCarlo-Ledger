@@ -867,3 +867,18 @@ test("optimistic expense assumptions cannot increase planning room beyond the sc
   assert.equal(planningMarginCents({ ...outcome, samplingFloorCents: null }), null);
   assert.equal(planningMarginCents({ ...outcome, safeSpendCents: 123 }), 123);
 });
+
+test("a modeled gap does not replace the independent scheduled reserve gap", () => {
+  const ledger = emptyLedger(50_000);
+  ledger.payments = [{ id:"bill", name:"Rent", recurrence:"One-time", amount_cents:30_000, due_date:AS_OF }];
+  for (const [reserve, text] of [[25_000, "$50.00 below"], [20_000, "exactly at"]] as const) {
+    const result = evaluateLedger(ledger, AS_OF, {
+      ...DEFAULT_ASSUMPTIONS, reserveCents:reserve, expenseVariationMin:20, expenseVariationMax:20,
+      surpriseProbabilityPpm:0,
+    });
+    assert.equal(result.status, "ok");
+    // Schedule leaves $200. The model charges $360, leaving $140.
+    assert.equal(result.outcome.safeSpendCents, 14_000 - reserve);
+    assert.ok(spendingCaution(result.outcome)?.includes(text));
+  }
+});
