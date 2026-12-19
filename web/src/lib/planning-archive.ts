@@ -1,10 +1,10 @@
 import type { KeyValueStorage } from "./budget-targets";
 import { isIsoDate } from "./dates";
-import { changes, type Comparison, type Context, type Review } from "./planning";
+import { validateReview, type Comparison, type Context, type Review } from "./planning";
 
 export type Snapshot = { name: string; comparison: Comparison; jobLabel: string };
 export type Archive = { saved: Snapshot[]; review: Review | null };
-const KEY = "montecarlo_demo_planning_v1";
+export const PLANNING_ARCHIVE_KEY = "montecarlo_demo_planning_v1";
 
 function validSnapshot({ name, comparison: c, jobLabel }: Snapshot) {
   const s = c.stress;
@@ -61,21 +61,22 @@ export function readArchive(raw: string | null): Archive {
     ) {
       throw new Error("Check saved review.");
     }
-    changes({ date: r.date, lines: [], end: 0 }, r);
+    validateReview(r);
   }
   return value;
 }
 
 export function loadArchive(store: KeyValueStorage) {
-  const raw = store.getItem(KEY);
+  const raw = store.getItem(PLANNING_ARCHIVE_KEY);
   return { raw, value: readArchive(raw) };
 }
 
 export function writeArchive(store: KeyValueStorage, previous: string | null, archive: Archive) {
   const raw = JSON.stringify(archive);
   const value = readArchive(raw);
-  if (store.getItem(KEY) !== previous) throw new Error("Saved comparisons changed. Reload before editing.");
-  store.setItem(KEY, raw);
+  if (store.getItem(PLANNING_ARCHIVE_KEY) !== previous)
+    throw new Error("Saved comparisons changed. Reload before editing.");
+  store.setItem(PLANNING_ARCHIVE_KEY, raw);
   return { raw, value };
 }
 

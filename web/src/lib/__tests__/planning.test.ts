@@ -6,6 +6,9 @@ import {
   compareTiming,
   householdResearch,
   review,
+  reviewCadence,
+  reviewUntil,
+  reviewGoal,
   type Context,
   type Stress,
 } from "../planning";
@@ -242,4 +245,111 @@ test("730-day deterministic schedule agrees with zero-variance simulation across
       assert.equal(row.date, base.outcome.projectedLowDate);
     }
   }
+});
+
+test("weekly reminder catches up once and suppresses expired or opted-out reminders", () => {
+  const prior = review(context, 0);
+  assert.deepEqual(reviewCadence(null, asOf), { status: "off", missed: 0 });
+  assert.deepEqual(reviewCadence(prior, "2028-02-06"), { status: "current", missed: 0 });
+  assert.deepEqual(reviewCadence(prior, "2028-02-07"), { status: "due", missed: 0 });
+  assert.deepEqual(reviewCadence(prior, "2028-02-14"), { status: "due", missed: 1 });
+  assert.deepEqual(reviewCadence(prior, "2028-02-29"), { status: "due", missed: 3 });
+  assert.deepEqual(reviewCadence(prior, "2028-03-01"), { status: "expired", missed: 3 });
+  assert.throws(() => reviewCadence(prior, "2028-01-30"), /future/);
+  assert.throws(() => reviewCadence(prior, "2028-02-31"), /dates/);
+});
+
+test("review goals retain Jan 31 through leap day and skip elapsed transfers", () => {
+  const prior = review(context, 1000);
+  assert.equal(prior.end, 18000);
+  assert.equal(reviewUntil(asOf), "2028-02-29");
+  const mid = review({ ...context, asOf: "2028-02-14" }, 1000, prior);
+  assert.equal(mid.end, 49000);
+  assert.deepEqual(
+    mid.lines.filter((row) => row.label.includes("Savings")),
+    [{ label: "2028-02-29 · Savings goal", amount: -1000 }],
+  );
+  const march = review({ ...context, asOf: "2028-03-01" }, 1000, mid);
+  assert.equal(march.end, 50000); // March 31 is the first excluded day.
+  assert.equal(reviewGoal(march), 1000);
+  const after = review({ ...context, asOf: "2028-03-02" }, 1000, march);
+  assert.equal(after.end, 49000);
+  assert.ok(after.lines.some((row) => row.label.startsWith("2028-03-31")));
+});
+
+test("unchanged overlapping forecast reconciles, independent errors and duplicate labels fail", () => {
+  const household = {
+    ...context,
+    state: {
+      ...context.state,
+      payments: [{ ...context.state.payments[0], due_date: "2028-02-20" }],
+      incomes: [
+        {
+          name: "Pay",
+          id: "pay",
+          frequency: "One-time" as const,
+          next_payday: "2028-02-15",
+          last_payday: "2028-01-15",
+          amount_cents: 10000,
+        },
+      ],
+    },
+  };
+  const prior = review(household, 1000);
+  const next = review({ ...household, asOf: "2028-02-07" }, 1000, prior);
+  assert.equal(next.end, 29000); // $500 + $100 - $300 - $10
+  assert.deepEqual(changes(next, review({ ...household, asOf: "2028-02-14" }, 1000, next)), {
+    weeks: 1,
+    total: 0,
+    lines: [],
+  });
+  const changed = review(
+    {
+      ...household,
+      asOf: "2028-02-07",
+      state: {
+        ...household.state,
+        payments: [{ ...household.state.payments[0], amount_cents: 32000 }],
+        incomes: [{ ...household.state.incomes[0], amount_cents: 8000 }],
+      },
+    },
+    2000,
+    next,
+  );
+  assert.equal(changed.end, 24000);
+  assert.equal(changes(next, changed).total, -5000);
+  assert.deepEqual(
+    changes(next, changed)
+      .lines.map((row) => row.amount)
+      .sort(),
+    [-1000, -2000, -2000],
+  );
+  assert.throws(() => changes({ ...next, end: 1 }, { ...next, end: 1 }), /reconcile/);
+  assert.throws(
+    () =>
+      readArchive(
+        JSON.stringify({
+          saved: [],
+          review: { ...next, lines: [...next.lines, { label: "Opening cash", amount: 0 }] },
+        }),
+      ),
+    /lines/,
+  );
+});
+
+test("legacy review goal dates upgrade without a false change", () => {
+  const legacy = {
+    date: asOf,
+    end: 18000,
+    lines: [
+      { label: "Opening cash", amount: 50000 },
+      { label: "2028-02-01 · bill · Rent", amount: -30000 },
+      { label: "Savings goal today", amount: -1000 },
+      { label: "Savings goal next month", amount: -1000 },
+    ],
+  };
+  const recovered = readArchive(JSON.stringify({ saved: [], review: legacy })).review;
+  assert.ok(recovered);
+  const updated = review(context, reviewGoal(recovered), recovered);
+  assert.deepEqual(changes(recovered, updated), { weeks: 0, total: 0, lines: [] });
 });

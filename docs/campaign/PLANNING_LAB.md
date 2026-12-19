@@ -40,8 +40,16 @@ The unit tests run through `pnpm test`.
 - A saved comparison contains the inputs, job label, low-point causes,
   key results, date, reserve and ledger revision. An optional review saves
   the last rolling 30-day projection including dated labels and amounts.
-  A new review replaces it. The review becomes due on opening Plan after
-  at least seven days. The user can erase it. No background reminders.
+  A new review replaces it. Starting on day 7, one catch-up covers the
+  latest week and reports earlier missed weeks without fabricating observations.
+  On day 30 the prior window has ended. The comparison is historical and
+  no due alert appears. Opting out erases the saved review. Other open
+  tabs refresh on storage changes. No background reminders.
+- Each review covers today through day 29 inclusive. A hypothetical monthly
+  savings transfer retains its original day through short months. Entering
+  zero and saving stops that goal. Past transfers must be recorded separately.
+  The review checks the sum of opening cash and dated changes against the
+  contract timeline and checks each saved total before comparing the two.
 - Browser storage key `montecarlo_demo_planning_v1` holds up to 20 snapshots
   plus a review, limited to 500,000 JSON characters. Storage and export are
   plaintext. Neither the vault nor ledger backup includes them. Concurrent
