@@ -818,3 +818,32 @@ test("a same-date same-amount posted deposit keeps its draw when delayed pay is 
     assert.deepEqual(delayed.rows.map(row => row.name), ["Zulu"]);
   }
 });
+
+test("adding or removing a linked minimum shortfall preserves the next bill's draw", () => {
+  const ledger = emptyLedger(100_000);
+  ledger.payments = [
+    { id: "card", name: "Card", recurrence: "Monthly", amount_cents: 30_000, due_day: 11 },
+    { id: "rent", name: "Rent", recurrence: "One-time", amount_cents: 10_000, due_date: "2026-11-12" },
+  ];
+  ledger.liabilities = [{
+    id: "debt", name: "Debt", balance_cents: 90_000, min_payment_cents: 30_000,
+    due_day_of_month: 11, linked_payment_id: "card", apr_basis_points: 0,
+  }];
+  const assumptions = {
+    ...DEFAULT_ASSUMPTIONS, runs: 1, horizonDays: 7, seed: 0,
+    expenseVariationMin: -10, expenseVariationMax: 10, surpriseProbabilityPpm: 0,
+  };
+  // $300 becomes $200 + $100. Seed 0 gives +6%, +5% to card and rent.
+  // The extra liability event gets +3% from the independent added-event stream.
+  const added = evaluateBillAmount(ledger, AS_OF, assumptions, "card", 20_000);
+  assert.equal(added.status, "ok");
+  assert.equal(added.outcome.projectedLowCents, 60_000);
+  assert.equal(added.outcome.endingBalanceP50Cents, 100_000 - 21_200 - 10_300 - 10_500);
+  // In the opposite direction the first draw stays with the now-absent
+  // $100 shortfall. Card retains +5% and the following rent retains +6%.
+  ledger.payments[0].amount_cents = 20_000;
+  const removed = evaluateBillAmount(ledger, AS_OF, assumptions, "card", 30_000);
+  assert.equal(removed.status, "ok");
+  assert.equal(removed.outcome.projectedLowCents, 60_000);
+  assert.equal(removed.outcome.endingBalanceP50Cents, 100_000 - 31_500 - 10_600);
+});
