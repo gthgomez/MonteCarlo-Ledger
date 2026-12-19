@@ -701,6 +701,8 @@ test("lower sampling rank, sparse paths and an exact reserve boundary", () => {
     assert.equal(result.outcome.projectedLowCents, 20_000);
     assert.equal(result.outcome.safeSpendCents, 20_000 - reserveCents);
     assert.equal(result.outcome.caution, reserveCents < 20_000 ? null : "schedule");
+    assert.equal(result.outcome.overdraftPpm, 0);
+    assert.equal(result.outcome.belowReservePpm, reserveCents > 20_000 ? 1_000_000 : 0);
   }
 });
 
@@ -794,4 +796,25 @@ test("changing one of two tied bills stays paired with the same draw after a ren
   assert.equal(second.status, "ok");
   assert.equal(first.outcome.endingBalanceP50Cents, 50_000 - 21_200 - 10_500);
   assert.deepEqual(second.outcome, first.outcome);
+});
+
+test("a same-date same-amount posted deposit keeps its draw when delayed pay is renamed", () => {
+  const ledger = emptyLedger(50_000);
+  ledger.current_balance_cents += 10_000;
+  ledger.transactions.push({
+    id: "posted", type: "Income", amount_cents: 10_000, description: "Zulu", date: "2026-11-11",
+  });
+  for (const name of ["Alpha", "Zulu Z"]) {
+    ledger.incomes = [{
+      id: "job", name, amount_cents: 10_000, frequency: "One-time",
+      last_payday: "2026-11-11", next_payday: "2026-11-11",
+    }];
+    const delayed = evaluateIncomeDelay(ledger, AS_OF, {
+      ...DEFAULT_ASSUMPTIONS, horizonDays: 7, runs: 1, seed: 0,
+      incomeVariationMin: -10, incomeVariationMax: 10, surpriseProbabilityPpm: 0,
+    }, 7);
+    assert.equal(delayed.status, "ok");
+    assert.equal(delayed.outcome.endingBalanceP50Cents, 50_000 + 10_500);
+    assert.deepEqual(delayed.rows.map(row => row.name), ["Zulu"]);
+  }
 });

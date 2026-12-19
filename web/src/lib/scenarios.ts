@@ -21,6 +21,7 @@ export interface ModelOutcome {
   samplingFloorCents: number | null;
   caution: "schedule" | "sampling" | "sparse" | null;
   overdraftPpm: number;
+  belowReservePpm: number;
   minimumBalanceP10Cents: number;
   minimumBalanceP50Cents: number;
   minimumBalanceP90Cents: number;
@@ -71,7 +72,7 @@ export function samplingFloor(sortedLows: readonly number[], quantile: number): 
 }
 
 function outcomeFrom(
-  raw: any, assumptions: Assumptions, scenario: any, samplingFloorCents: number | null
+  raw: any, assumptions: Assumptions, scenario: any, samplingFloorCents: number | null, belowReservePpm: number
 ): ModelOutcome {
   return {
     safeSpendCents: raw.risk.safe_to_spend_cents,
@@ -81,6 +82,7 @@ function outcomeFrom(
       : samplingFloorCents <= assumptions.reserveCents ? "sampling"
       : null,
     overdraftPpm: raw.risk.negative_balance_probability_ppm,
+    belowReservePpm,
     minimumBalanceP10Cents: raw.risk.minimum_balance_p10_cents,
     minimumBalanceP50Cents: raw.risk.minimum_balance_p50_cents,
     minimumBalanceP90Cents: raw.risk.minimum_balance_p90_cents,
@@ -112,7 +114,7 @@ function runBuilt(
   try {
     // A schedule with no possible random variation has an exact model low,
     // even for one path. Never infer this from a small sample of equal lows.
-    const canVary = (assumptions.surpriseProbabilityPpm > 0 &&
+    const canVary = (assumptions.surpriseProbabilityPpm > 0 && assumptions.surpriseAmountMax > 0 &&
       assumptions.surpriseIntervalDays <= assumptions.horizonDays) ||
       scenario.events.some((event: LedgerScenarioEvent, index: number) =>
         !fixedOrders?.has(index) && (
@@ -120,7 +122,10 @@ function runBuilt(
           (event.type === "expense" && assumptions.expenseVariationMin !== assumptions.expenseVariationMax)
         ));
     let floor: number | null = null;
+    let belowReservePpm = 0;
     const raw = runScenarioWithFixedEvents(scenario, fixedOrders ?? new Set(), (minimums) => {
+      const breaches = minimums.findIndex(low => low >= assumptions.reserveCents);
+      belowReservePpm = breaches < 0 ? 1_000_000 : Math.round(breaches * 1_000_000 / minimums.length);
       floor = canVary ? samplingFloor(minimums, assumptions.quantileNum / assumptions.quantileDen) : minimums[0];
     }, slots);
     if (!raw.risk || !raw.forecast) {
@@ -136,7 +141,7 @@ function runBuilt(
     });
     return {
       status: "ok",
-      outcome: outcomeFrom(raw, assumptions, scenario, floor),
+      outcome: outcomeFrom(raw, assumptions, scenario, floor, belowReservePpm),
       rows,
       debtMinimums: debtMinimumsFromEvents(orderedEvents),
     };
@@ -244,6 +249,13 @@ export function evaluateIncomeDelay(
       toSimulationConfig(assumptions)
     );
     const events: LedgerScenarioEvent[] = scenario.events;
+    // Even when a posted deposit has the same date and amount, assign
+    // the first tied draw to scheduled pay, regardless of either label.
+    sortScenarioEvents(events, (event) => {
+      const source = ledgerEventSource(event);
+      if (source?.kind === "scheduled-income") return `0:${source.incomeId}`;
+      return "1";
+    });
     const target = events.find((event) => ledgerEventSource(event)?.kind === "scheduled-income");
     if (!target) {
       return fail("NO_INCOME", "No paycheck is scheduled in this window.");

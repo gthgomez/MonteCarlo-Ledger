@@ -84,6 +84,14 @@ function comparisonRows(
       to: formatCautiousSpend(compared.safeSpendCents, compared.reserveCents),
       requiresGuidance: true,
     });
+    if (base.reserveCents > 0) {
+      rows.push({
+        label: "Modeled chance of dipping below reserve",
+        from: formatProbability(base.belowReservePpm),
+        to: formatProbability(compared.belowReservePpm),
+        requiresGuidance: true,
+      });
+    }
     rows.push({
       label: "Chance of running short",
       from: formatProbability(base.overdraftPpm),
