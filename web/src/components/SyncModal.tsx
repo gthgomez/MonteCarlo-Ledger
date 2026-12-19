@@ -8,6 +8,7 @@ import {
   VaultLocalChangesError,
 } from "@/lib/vault-client";
 import { LedgerState } from "@/lib/types";
+import { openBackup, sealBackup } from "@/lib/local-backup";
 import { parseLedgerState } from "@/lib/validate";
 import { PersistenceResult } from "@/lib/sync-state";
 import type { LedgerChangeOptions } from "@/lib/persistence";
@@ -124,6 +125,7 @@ export function SyncModal({
 
   // Cloud Sync form. The default id is random so vaults are not enumerable.
   const [vaultId, setVaultId] = useState(() => currentVaultId || randomVaultId());
+  const [filePassword, setFilePassword] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -171,6 +173,7 @@ export function SyncModal({
   useEffect(() => {
     if (isOpen) return;
     invalidateOperation();
+    setFilePassword("");
     setActiveOperation(null);
     setPendingConflict(null);
     setStatusMessage(null);
@@ -210,6 +213,7 @@ export function SyncModal({
     // Pulls/imports have not committed yet. Cancelling the signal also prevents a
     // request already queued for the write lock from replacing the ledger later.
     invalidateOperation();
+    setFilePassword("");
     setActiveOperation(null);
     setPendingConflict(null);
     setStatusMessage(null);
@@ -541,6 +545,27 @@ export function SyncModal({
     void runPull(pendingConflict, true);
   };
 
+  async function downloadBackup() {
+    if (!settingsProfile || activeOperationRef.current || settingsReviewRequired || usingDemo) return;
+    const { id, controller } = startOperation("import", true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const sealed = await sealBackup(currentState, settingsProfile, filePassword);
+      if (!controller || !isCurrent(id, controller)) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(sealed)], { type: "application/json" }));
+      link.download = "montecarlo-encrypted.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      setFilePassword("");
+    } catch (error) {
+      if (controller && isCurrent(id, controller)) setErrorMessage(describeError(error));
+    } finally {
+      finishOperation(id);
+    }
+  }
+
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     const input = e.currentTarget;
@@ -563,14 +588,19 @@ export function SyncModal({
       let indeterminate = false;
       try {
         const parsed = JSON.parse(event.target?.result as string);
-        const validated = parseLedgerState(parsed);
+        const backup = parsed?.format ? await openBackup(parsed, filePassword) : null;
+        if (!isCurrent(id, controller)) return;
+        const validated = parseLedgerState(backup ? backup.ledger : parsed);
         if (!validated.ok) {
           throw new Error(validated.error);
         }
         // Validation happens before any replace. Both messages are cleared so an
         // older success cannot sit beside a rejection (or vice versa).
+        const token = backup ? newSettingsReviewToken() : null;
+        if (backup && !window.confirm("Replace this browser’s ledger and settings with the encrypted backup? Save a copy first. " + describeRecoveredSettings(backup.settings))) return;
         replacing = true;
         const applied = await onApplyState(validated.state, {
+          settingsReview: token ? { action: "require", localFile: true, token, reason: "settings-pending" } : undefined,
           expectedRaw,
           signal: controller.signal,
           requireLock: true,
@@ -579,6 +609,19 @@ export function SyncModal({
         if (!applied.ok) {
           indeterminate = applied.indeterminate === true;
           throw new Error(applied.error);
+        }
+        if (backup && token) {
+          setFilePassword("");
+          onSettingsRecovery({ status: "missing", reviewToken: token, message: "Backup restored. Review settings before spending." });
+          const result = await resolveSettingsReview({ token, apply: async () => {
+            const error = await onApplyRecoveredSettings(backup.settings);
+            return error ? { ok: false, error } : { ok: true };
+          } }, browserStorage());
+          if (!result.applied || !result.cleared) {
+            setErrorMessage("Ledger saved. Settings could not be confirmed. Reload and review before spending.");
+            return;
+          }
+          onSettingsRecovery({ status: "applied", message: "Recovered settings from encrypted backup." });
         }
         setErrorMessage(null);
         setStatusMessage("Successfully imported ledger backup file!");
@@ -816,8 +859,19 @@ export function SyncModal({
             <p className="text-muted">
               Close this dialog, then choose Export in Search and commands to save an unencrypted ledger file. Keep it private.
               Importing a valid file here replaces this ledger and clears unsaved values in any open form draft.
-              Budget targets and forecast settings are not in the ledger file; use the encrypted vault to move them
-              between devices, and keep a separate record of them with any file-only backup.
+              Plain exports omit settings. Encrypted Web backups include your saved forecast and budget settings.
+              Use a unique password of at least 14 characters. A lost password cannot be recovered.
+            </p>
+            <label className="block">Web backup password
+              <input className="block w-full rounded-lg bg-inset p-3" autoComplete="off" type="password"
+                value={filePassword} disabled={isLoading} onChange={e => setFilePassword(e.target.value)} />
+            </label>
+            <button type="button" className="min-h-11 rounded-lg border border-line px-3"
+              disabled={usingDemo || !settingsProfile || settingsReviewRequired || recoveryRequired || isLoading}
+              onClick={downloadBackup}>Download encrypted Web backup</button>
+            <p className="text-muted">
+              {usingDemo && "Create your own ledger to enable encrypted downloads. "}
+              To restore, enter the backup password above and select your file below.
             </p>
 
             <label className="flex flex-col items-center justify-center border-2 border-dashed border-line hover:border-accent focus-within:outline focus-within:outline-accent rounded-xl p-6 cursor-pointer bg-inset hover:bg-inset transition">

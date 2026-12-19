@@ -30,7 +30,7 @@ export const LEDGER_LOCK_NAME = "montecarlo-ledger-write";
 
 /** A vault restore must add a guard; a local replacement must clear one. */
 export type SettingsReviewChange =
-  | { action: "require"; token: string; reason: SettingsReviewReason }
+  | { action: "require"; localFile?: true; token: string; reason: SettingsReviewReason }
   | { action: "clear" };
 
 export interface SettingsReviewApplyResult {
@@ -141,12 +141,13 @@ export function applyLedgerBundle(
     if (settingsReview) {
       if (settingsReview.action === "require") {
         reviewChanged = true;
-        if (!vaultId || syncRevision === undefined) {
+        if (settingsReview.localFile ? (vaultId || syncRevision !== undefined) : (!vaultId || syncRevision === undefined)) {
           throw new Error("a vault restore must identify its revision before requiring a review");
         }
         reviewGuard = {
-          vaultId,
-          ledgerRevision: syncRevision,
+          // The guard is local metadata only. Never create cloud ancestry for a file.
+          vaultId: vaultId ?? "local-file",
+          ledgerRevision: syncRevision ?? 1,
           token: settingsReview.token,
           reason: settingsReview.reason,
           recordedAt: new Date().toISOString(),
