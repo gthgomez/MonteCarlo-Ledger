@@ -50,8 +50,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "VAULT_ALREADY_EXISTS" }, { status: 409 });
     }
     return NextResponse.json({ success: true, vault_id, revision: 1 }, { status: 201 });
-  } catch (err) {
-    console.error("[vault] create failed:", err instanceof Error ? err.name : "unknown");
+  } catch {
+    console.error("[vault] create failed");
     return NextResponse.json({ error: "INTERNAL_ERROR" }, { status: 500 });
   }
 }

@@ -60,8 +60,8 @@ export async function GET(
       kdf_salt_b64: vault.kdf_salt_b64,
       updated_at: vault.updated_at,
     });
-  } catch (err) {
-    console.error("[vault] read failed:", err instanceof Error ? err.name : "unknown");
+  } catch {
+    console.error("[vault] read failed");
     return NextResponse.json({ error: "INTERNAL_ERROR" }, { status: 500 });
   }
 }
@@ -141,8 +141,8 @@ export async function PUT(
     }
     recordAuthFailure(vaultId);
     return unauthorized();
-  } catch (err) {
-    console.error("[vault] update failed:", err instanceof Error ? err.name : "unknown");
+  } catch {
+    console.error("[vault] update failed");
     return NextResponse.json({ error: "INTERNAL_ERROR" }, { status: 500 });
   }
 }

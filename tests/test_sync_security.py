@@ -147,7 +147,7 @@ def test_init_with_env_passphrase_stores_no_credential(sync_config):
     calls = []
     with patch.object(sync, "export_ledger_snapshot", _minimal_snapshot):
         with patch.object(
-            sync.urllib.request, "urlopen", _fake_urlopen({"revision": 1}, calls)
+            sync._vault_opener, "open", _fake_urlopen({"revision": 1}, calls)
         ):
             with patch.dict(os.environ, {sync.PASSPHRASE_ENV: "correct horse"}):
                 cfg = sync.sync_init("vault-1", None, "https://sync.example.test")
@@ -257,7 +257,7 @@ def test_pull_with_wrong_passphrase_never_touches_local_ledger(
     restored = []
     with patch.dict(os.environ, {sync.PASSPHRASE_ENV: "wrong"}):
         with patch.object(
-            sync.urllib.request, "urlopen", _fake_urlopen(server_payload, calls)
+            sync._vault_opener, "open", _fake_urlopen(server_payload, calls)
         ):
             with patch.object(
                 sync, "restore_ledger_snapshot", lambda snap: restored.append(snap)
@@ -610,3 +610,31 @@ def test_sync_pull_wrong_passphrase_does_not_touch_the_ledger(monkeypatch, tmp_p
     with pytest.raises(ValueError, match="Authentication failed"):
         sync.sync_pull(passphrase="wrong")
     assert db_manager.get_ledger_balance() == 123_456
+
+
+@pytest.mark.parametrize("url", [
+    "http://remote.test", "https://user@remote.test", "https://remote.test?key=test",
+    "https://remote.test#fragment", "file:///example",
+])
+def test_vault_rejects_unsafe_destinations_before_transport(url):
+    with patch.object(sync._vault_opener, "open") as send:
+        with pytest.raises(ValueError, match="Vault requires"):
+            sync._request_json(url)
+        send.assert_not_called()
+
+
+def test_loopback_only_redirect_and_error_redaction():
+    calls = []
+    with patch.object(sync._vault_opener, "open", _fake_urlopen({"revision": 1}, calls)):
+        sync._request_json("http://127.0.0.1:9000/api/vault/test")
+    assert len(calls) == 1
+    assert sync._VaultRedirectPolicy().redirect_request(
+        calls[0], None, 302, "Moved", {}, "https://other.test"
+    ) is None
+    with (
+        patch.object(sync, "export_ledger_snapshot", _minimal_snapshot),
+        patch.object(sync, "_request_json", return_value=(503, {"error": "sensitive"})),
+        pytest.raises(ValueError, match="HTTP 503") as result,
+    ):
+        sync.sync_init("test", "fixture")
+    assert "sensitive" not in str(result.value)

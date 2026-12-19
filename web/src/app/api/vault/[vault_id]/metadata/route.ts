@@ -34,8 +34,8 @@ export async function GET(
       revision: vault.revision,
       updated_at: vault.updated_at,
     });
-  } catch (err) {
-    console.error("[vault] metadata failed:", err instanceof Error ? err.name : "unknown");
+  } catch {
+    console.error("[vault] metadata failed");
     return NextResponse.json({ error: "INTERNAL_ERROR" }, { status: 500 });
   }
 }
