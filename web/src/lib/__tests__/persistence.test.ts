@@ -434,3 +434,22 @@ test("a blocked durable read fails closed without touching stored data", async (
   assert.equal(storage.data.get(VAULT_ID_STORAGE_KEY), undefined);
   assert.equal(storage.data.get(SYNC_STORAGE_KEY), undefined);
 });
+
+test("encrypted replacement checks transfer journal and rolls back disconnection on failure", async () => {
+  const storage = new FakeStorage();
+  const journal = "montecarlo_transfers_v1";
+  storage.data.set(journal, "old");
+  storage.data.set(VAULT_ID_STORAGE_KEY, "previous");
+  const settingsReview = {action:"require", localFile:true, token:"file-restore-01", reason:"settings-pending"} as const;
+  const result = await saveLedgerChange(STATE, { expectedRaw:null, settingsReview, expectedTransfers:"different" }, storage);
+  assert.equal(result.ok,false);
+  assert.equal(storage.getItem(journal),"old");
+  storage.failOnKey = LEDGER_STORAGE_KEY;
+  expectFailure(applyLedgerBundle(STATE,undefined,undefined,storage,LEDGER_STORAGE_KEY,settingsReview));
+  assert.equal(storage.getItem(journal),"old");
+  assert.equal(storage.getItem(VAULT_ID_STORAGE_KEY),"previous");
+  storage.failOnKey = null;
+  assert.equal(applyLedgerBundle(STATE,undefined,undefined,storage,LEDGER_STORAGE_KEY,settingsReview).ok,true);
+  assert.equal(storage.getItem(journal),null);
+  assert.equal(storage.getItem(VAULT_ID_STORAGE_KEY),null);
+});

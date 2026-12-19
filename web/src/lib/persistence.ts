@@ -19,6 +19,7 @@ import {
   type SettingsReviewResolution,
 } from "./settings-review";
 
+export const TRANSFER_STORAGE_KEY = "montecarlo_transfers_v1";
 export const LEDGER_STORAGE_KEY = "montecarlo_ledger_state_v2";
 
 /**
@@ -60,6 +61,7 @@ export interface LedgerChangeOptions {
    * Vault restores pass a required guard so the ledger and its review state are
    * one recoverable bundle. Imports/demo resets clear the previous guard.
    */
+  expectedTransfers?: string | null;
   settingsReview?: SettingsReviewChange;
 }
 
@@ -158,6 +160,21 @@ export function applyLedgerBundle(
       }
       // A "clear" happens only after the replacement ledger is verified. If this
       // process is interrupted, the old guarded ledger still has its old guard.
+    }
+    if (settingsReview) {
+      const transfers = storage.getItem(TRANSFER_STORAGE_KEY);
+      if (transfers !== null) {
+        previous.push([TRANSFER_STORAGE_KEY, transfers]);
+        storage.removeItem(TRANSFER_STORAGE_KEY);
+        if (storage.getItem(TRANSFER_STORAGE_KEY) !== null) throw new Error("Cannot clear previous transfers");
+      }
+    }
+    if (settingsReview?.action === "require" && settingsReview.localFile) {
+      // Detach before replacement. Keep per-vault ancestry so manual reconnection
+      // still requires the normal revision comparison.
+      previous.push([VAULT_ID_STORAGE_KEY, storage.getItem(VAULT_ID_STORAGE_KEY)]);
+      storage.removeItem(VAULT_ID_STORAGE_KEY);
+      if (storage.getItem(VAULT_ID_STORAGE_KEY) !== null) throw new Error("Cannot disconnect the previous vault");
     }
     storage.setItem(ledgerKey, serialized);
     if (storage.getItem(ledgerKey) !== serialized) {
@@ -301,6 +318,12 @@ function saveIfStillCurrent(
   if (options.signal?.aborted) return cancelledResult();
   if (durable.raw !== options.expectedRaw) {
     return { ok: false, error: CHANGED };
+  }
+  if (options.settingsReview) {
+    const transfers = readDurableRaw(storage, TRANSFER_STORAGE_KEY);
+    if (!transfers.ok || transfers.raw !== (options.expectedTransfers ?? null)) {
+      return { ok: false, error: "Check local transfer records before replacing this ledger." };
+    }
   }
   if (options.vaultId && options.syncRevision !== undefined) {
     const latest = readSyncRecord(options.vaultId, storage);

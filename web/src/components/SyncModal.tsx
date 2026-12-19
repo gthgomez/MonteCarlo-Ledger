@@ -12,7 +12,9 @@ import { openBackup, sealBackup } from "@/lib/local-backup";
 import { parseLedgerState } from "@/lib/validate";
 import { PersistenceResult } from "@/lib/sync-state";
 import type { LedgerChangeOptions } from "@/lib/persistence";
-import { resolveSettingsReview } from "@/lib/persistence";
+import { loadAssumptions } from "@/lib/assumptions-persistence";
+import { loadBudgetTargets } from "@/lib/budget-targets";
+import { resolveSettingsReview, LEDGER_STORAGE_KEY } from "@/lib/persistence";
 import { formatMoney } from "@/lib/money-format";
 import {
   readSettingsProfileRevision,
@@ -551,8 +553,21 @@ export function SyncModal({
     setErrorMessage(null);
     setStatusMessage(null);
     try {
+      const verifySource = () => {
+        const storage = browserStorage();
+        const inputs = loadAssumptions(storage);
+        const budget = loadBudgetTargets(storage);
+        if (storage?.getItem(LEDGER_STORAGE_KEY) !== currentStoredRaw ||
+            readSettingsReview(storage).status !== "absent" || !inputs.ok || budget.warning ||
+            JSON.stringify(inputs.assumptions) !== JSON.stringify(settingsProfile.assumptions) ||
+            JSON.stringify(budget.targets) !== JSON.stringify(settingsProfile.budgetTargets)) {
+          throw new Error("This plan cannot be verified. Reload and review your settings before saving a backup.");
+        }
+      };
+      verifySource();
       const sealed = await sealBackup(currentState, settingsProfile, filePassword);
       if (!controller || !isCurrent(id, controller)) return;
+      verifySource();
       const link = document.createElement("a");
       link.href = URL.createObjectURL(new Blob([JSON.stringify(sealed)], { type: "application/json" }));
       link.download = "montecarlo-encrypted.json";
@@ -597,7 +612,7 @@ export function SyncModal({
         // Validation happens before any replace. Both messages are cleared so an
         // older success cannot sit beside a rejection (or vice versa).
         const token = backup ? newSettingsReviewToken() : null;
-        if (backup && !window.confirm("Replace this browser’s ledger and settings with the encrypted backup? Save a copy first. " + describeRecoveredSettings(backup.settings))) return;
+        if (backup && !window.confirm("Replace this browser’s ledger and settings with the encrypted backup? This disconnects the saved vault. Keep its ID, password and a copy of your data first. " + describeRecoveredSettings(backup.settings))) return;
         replacing = true;
         const applied = await onApplyState(validated.state, {
           settingsReview: token ? { action: "require", localFile: true, token, reason: "settings-pending" } : undefined,
@@ -612,6 +627,8 @@ export function SyncModal({
         }
         if (backup && token) {
           setFilePassword("");
+          setVaultId(randomVaultId());
+          setPassphrase("");
           onSettingsRecovery({ status: "missing", reviewToken: token, message: "Backup restored. Review settings before spending." });
           const result = await resolveSettingsReview({ token, apply: async () => {
             const error = await onApplyRecoveredSettings(backup.settings);
