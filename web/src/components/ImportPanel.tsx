@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { addDaysIso } from "@/lib/dates";
-import { importEdit, needsClassification, prepareImport, recurring, reminderDue, review, selectUnmatched, type Batch, type ReviewRow } from "@/lib/imports";
+import { CATEGORY_PREFERENCE, categoryPreference, expenseRules, merchant, importEdit, needsClassification, prepareImport, recurring, reminderDue, review, selectUnmatched, type Batch, type ReviewRow } from "@/lib/imports";
 import { parseDollarsToCents, type EditResult } from "@/lib/ledger-edits";
 import { formatMoney } from "@/lib/money-format";
 import { defaultLedgerLockManager } from "@/lib/persistence";
@@ -75,6 +75,22 @@ export function ImportPanel({ state, asOf, saving, onEdit, onDiscardDraft }: {
   const [undo, setUndo] = useState<Batch>();
   const [stage, setStage] = useState<{ mapping: string; base: LedgerState; rows: ReviewRow[] }>();
   const rules = useRef(new Map<string, string>());
+  const [learn, setLearn] = useState(false);
+  const [preferenceWarning, setPreferenceWarning] = useState("");
+  function updateLearning(enabled?: boolean) {
+    const result = categoryPreference(enabled);
+    setLearn(result.active);
+    setPreferenceWarning(result.verified ? "" :
+      "Could not verify this browser setting. The choice applies here only. Check it after reopening Money.");
+  }
+  useEffect(() => {
+    updateLearning();
+    function refresh(event: StorageEvent) {
+      if (event.key === CATEGORY_PREFERENCE || event.key === null) updateLearning();
+    }
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, []);
   const [page, setPage] = useState(0);
   const patterns = useMemo(() => recurring(state.transactions.filter(t => t.date <= asOf)), [state, asOf]);
   const preview = useMemo(() => {
@@ -86,7 +102,7 @@ export function ImportPanel({ state, asOf, saving, onEdit, onDiscardDraft }: {
 
   function begin(mapping: string, lines: Line[]) {
     setCsvOpen(false); setReceiptOpen(false);
-    setStage({ mapping, base: state, rows: review(lines, state, rules.current) });
+    setStage({ mapping, base: state, rows: review(lines, state, rules.current, learn ? expenseRules(state, asOf) : undefined) });
     setMessage("");
     setPage(0);
   }
@@ -168,7 +184,17 @@ export function ImportPanel({ state, asOf, saving, onEdit, onDiscardDraft }: {
         </details>
         {undo?.after === state && <Button variant="quiet" onClick={() => save(undo, true)}>Undo last import ({undo.count})</Button>}
         <Button variant="quiet" onClick={() => exportActivity(state)}>Download activity CSV (unencrypted)</Button>
-        <Button variant="quiet" onClick={() => { rules.current.clear(); setMessage("Merchant rules cleared."); }}>Reset merchant rules</Button>
+        <label className="flex gap-2 items-center min-h-11">
+          <input type="checkbox" checked={learn} onChange={e => updateLearning(e.target.checked)} />
+          Suggest categories from this plan’s past expenses
+        </label>
+        <p>Only the on/off choice is saved for this browser. Edit an expense category in activity to change future suggestions. Session rules take priority.</p>
+        <p role="status">{preferenceWarning}</p>
+        <Button variant="quiet" onClick={() => {
+          rules.current.clear();
+          updateLearning(false);
+          setMessage("Session rules cleared and suggestions from past expenses turned off here. Recorded entries are unchanged.");
+        }}>Reset merchant rules</Button>
       </>}
       {stage && <>
         <p>{stage.mapping} · {stage.rows.length} records</p>
@@ -195,10 +221,14 @@ export function ImportPanel({ state, asOf, saving, onEdit, onDiscardDraft }: {
             {row.possibleDuplicate && <strong>Possible duplicate in ledger</strong>}
             <p>{row.reason}</p>
             <label>Category<input className={fieldClass} maxLength={40} value={row.category} onChange={e => patch(i, { category: e.target.value })} /></label>
-            {row.kind === "Expense" && <Button variant="quiet" disabled={!row.category.trim()} onClick={() => {
-              rules.current.set(row.description.toLowerCase().trim().replace(/\s+/g, " "), row.category.trim());
+            {row.kind === "Expense" && !needsClassification(row) && <Button variant="quiet" disabled={!row.category.trim()} onClick={() => {
+              const key = merchant(row.description);
+              const previous = rules.current.get(key);
+              if (previous && previous !== row.category.trim() &&
+                  !window.confirm(`Replace the session category “${previous}” with “${row.category.trim()}” for this merchant?`)) return;
+              rules.current.set(key, row.category.trim());
               setMessage("Rule saved for future previews while Money stays open.");
-            }}>Remember category for this merchant</Button>}
+            }}>Remember category while Money stays open</Button>}
             {row.kind === "Income" && state.incomes.length > 0 && <>
               <label>Paycheck match<select className={fieldClass} value={row.schedule ?? ""} onChange={e => {
                 const schedule = e.target.value === "" ? undefined : Number(e.target.value);

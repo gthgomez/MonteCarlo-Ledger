@@ -37,3 +37,22 @@ Regression coverage lives in `web/src/lib/__tests__/imports.test.ts` and
 `web/e2e/imports.spec.ts`. A synthetic plan with $100 cash, a $25 shuttle,
 a $60 internal transfer and a $3 café purchase ends with $72 after the shuttle
 is explicitly included. The transfer stays excluded.
+
+## Optional category suggestions
+
+In Money, turn on **Suggest categories from this plan’s past expenses** to
+reuse your recorded choices. The browser remembers only the on/off setting,
+which applies to any plan opened there. At each preview, the app checks the
+current plan for expense descriptions matching after whitespace and case
+normalization. It skips future entries, linked bills, generic spending labels
+and possible transfers or refunds. A change to an expense category in activity
+affects the next preview. Normal ledger sync and export rules still apply to
+your posted entries.
+
+When previous categories disagree, bulk selection skips that merchant.
+Choose the category and select the entry yourself. A rule saved with
+**Remember category while Money stays open** takes priority for subsequent
+previews until leaving Money. Replacing a session rule requires confirmation.
+Use **Reset merchant rules** to clear those choices and switch off suggestions
+from past expenses. Your transaction history stays intact. If the browser
+cannot verify the preference, check it again after reopening Money.
