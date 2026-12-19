@@ -30,10 +30,16 @@ export function sortScenarioEvents(events: any[]): void {
     const leftRank = left.type === "income" ? 0 : left.type === "adjustment" ? 2 : 1;
     const rightRank = right.type === "income" ? 0 : right.type === "adjustment" ? 2 : 1;
     if (leftRank !== rightRank) return leftRank - rightRank;
-    const byName = compareCodePoints(String(left.name), String(right.name));
-    if (byName !== 0) return byName;
-    if (left.amount_cents !== right.amount_cents) return left.amount_cents - right.amount_cents;
-    return compareCodePoints(String(left.category ?? ""), String(right.category ?? ""));
+    // Allocate seeded draws by financial characteristics. Equal-sized rows
+    // in the same category have interchangeable distributions but still each
+    // consume their own draw. Negative corrections precede positive ones.
+    if (left.amount_cents !== right.amount_cents) {
+      return leftRank === 2
+        ? left.amount_cents - right.amount_cents
+        : right.amount_cents - left.amount_cents;
+    }
+    const byCategory = compareCodePoints(String(left.category ?? ""), String(right.category ?? ""));
+    return byCategory || compareCodePoints(String(left.name), String(right.name));
   });
 }
 

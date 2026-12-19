@@ -386,7 +386,7 @@ test("a linked bill contributes only the debt minimum shortfall", () => {
   const scenario = buildScenarioFromLedger(state, "2027-01-01", 30);
   assert.deepEqual(
     scenario.events.map((event: any) => [event.date, event.amount_cents]),
-    [["2027-01-15", -2_000], ["2027-01-15", -1_000]],
+    [["2027-01-15", -1_000], ["2027-01-15", -2_000]],
   );
 });
 
@@ -402,7 +402,7 @@ test("an unpaid overdue linked occurrence does not erase the debt minimum", () =
     }],
   });
   const scenario = buildScenarioFromLedger(state, "2027-01-20", 10);
-  assert.deepEqual(scenario.events.map((event: any) => [event.date, event.amount_cents]), [["2027-01-20", -2_000], ["2027-01-20", -1_000]]);
+  assert.deepEqual(scenario.events.map((event: any) => [event.date, event.amount_cents]), [["2027-01-20", -1_000], ["2027-01-20", -2_000]]);
 });
 
 test("a paid linked occurrence uses its transaction amount and does not reduce principal twice", () => {
@@ -413,7 +413,7 @@ test("a paid linked occurrence uses its transaction amount and does not reduce p
     liabilities: [{ id: "loan-1", name: "Loan", balance_cents: 8_000, apr_basis_points: 0, min_payment_cents: 3_000, due_day_of_month: 15, linked_payment_id: "pmt-loan" }],
   });
   const scenario = buildScenarioFromLedger(state, "2027-01-01", 30);
-  assert.deepEqual(scenario.events.map((event: any) => [event.date, event.amount_cents]), [["2027-01-15", -2_000], ["2027-01-15", -1_000]]);
+  assert.deepEqual(scenario.events.map((event: any) => [event.date, event.amount_cents]), [["2027-01-15", -1_000], ["2027-01-15", -2_000]]);
 });
 
 test("a moved unpaid linked occurrence covers its original slot", () => {

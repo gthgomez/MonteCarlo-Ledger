@@ -37,6 +37,7 @@ import { Button, Explain, fieldClass, Notice, StatusChip } from "./ui";
  * forecast is shown; it never stands in for a cached or invented one. */
 export interface HomeForecast {
   copy: PositionCopy;
+  warning: string | null;
   nextPayday: { date: string; name: string; amount_cents: number } | null;
   startingBalanceCents: number;
   safeSpendCents: number | null;
@@ -101,6 +102,7 @@ function ForecastBody({
 }) {
   const {
     copy,
+    warning,
     nextPayday,
     startingBalanceCents,
     safeSpendCents,
@@ -127,12 +129,12 @@ function ForecastBody({
     ? hasReserve
       ? "Gap to your safety reserve"
       : "Modeled cash shortfall"
-    : cautiousAmountHeading(quantileNum, quantileDen);
-  const spendDetail = hasGap
+    : warning ? "Hold off on extra spending" : cautiousAmountHeading(quantileNum, quantileDen);
+  const spendDetail = warning ?? (hasGap
     ? hasReserve
       ? `There’s no room for extra spending in this estimate. Going below your ${formatMoney(reserveCents)} reserve does not necessarily mean going below zero.`
       : "The selected modeled low point goes below zero without extra spending. This is an estimate, not a guarantee."
-    : `Estimated room over your ${horizonDays}-day plan after keeping ${formatMoney(reserveCents)} in reserve (estimate, not a guarantee).`;
+    : `Estimated room over your ${horizonDays}-day plan after keeping ${formatMoney(reserveCents)} in reserve (estimate, not a guarantee).`);
 
   const uniqueInsights = insights.filter(
     (item, idx, arr) => arr.findIndex((other) => other.id === item.id) === idx,
@@ -174,6 +176,8 @@ function ForecastBody({
                 <StatusChip tone="danger">Below target reserve</StatusChip>
               ) : exactShortfall ? (
                 <StatusChip tone="danger">Exact schedule shortfall</StatusChip>
+              ) : warning ? (
+                <StatusChip tone="warning">Estimate only</StatusChip>
               ) : overdraftPpm > 0 ? (
                 <StatusChip tone="warning">Some modeled shortfalls</StatusChip>
               ) : !isDefaultRank ? (
@@ -370,7 +374,7 @@ function ForecastBody({
             <div className="mt-1 space-y-1 text-[11.5px] leading-snug text-ink">
               <p>{copy.lead}</p>
               <p className="text-muted">
-                This {horizonDays}-day estimate keeps {formatMoney(reserveCents)} as your reserve. Technical name:{" "}
+                {warning ? "This estimate may leave too little for your reserve." : `This ${horizonDays}-day estimate keeps ${formatMoney(reserveCents)} as your reserve.`} Technical name:{" "}
                 {copy.technicalName}.
               </p>
               <p className="text-muted">{copy.caution}</p>

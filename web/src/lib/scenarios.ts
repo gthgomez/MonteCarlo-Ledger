@@ -1,5 +1,5 @@
 import {
-  expand, runScenario, runScenarioWithFixedEvents, sortEvents, timelineRows, type TimelineRow,
+  expand, runScenarioWithFixedEvents, sortEvents, timelineRows, type TimelineRow,
 } from "../contract/engine";
 import { ContractError } from "../contract/money";
 import { Assumptions, assumptionError, toSimulationConfig } from "./assumptions";
@@ -18,6 +18,8 @@ import { LedgerState } from "./types";
 
 export interface ModelOutcome {
   safeSpendCents: number;
+  samplingFloorCents: number | null;
+  caution: "schedule" | "sampling" | "sparse" | null;
   overdraftPpm: number;
   minimumBalanceP10Cents: number;
   minimumBalanceP50Cents: number;
@@ -58,9 +60,26 @@ function fromThrown(err: unknown): EvalResult {
   return fail(code, message);
 }
 
-function outcomeFrom(raw: any, assumptions: Assumptions, scenario: any): ModelOutcome {
+// The two-sided 95% DKW band bounds sampling error in the simulated CDF,
+// assuming independent paths. It cannot bound errors in the financial model.
+// Keep the raw contract estimate, including negative amounts, for comparison.
+export function samplingFloor(sortedLows: readonly number[], quantile: number): number | null {
+  const n = sortedLows.length;
+  if (n < 30) return null;
+  const rank = Math.ceil(n * (quantile - Math.sqrt(Math.log(40) / (2 * n))));
+  return rank > 0 ? sortedLows[rank - 1] : null;
+}
+
+function outcomeFrom(
+  raw: any, assumptions: Assumptions, scenario: any, samplingFloorCents: number | null
+): ModelOutcome {
   return {
     safeSpendCents: raw.risk.safe_to_spend_cents,
+    samplingFloorCents,
+    caution: raw.forecast.minimum_balance_cents <= assumptions.reserveCents ? "schedule"
+      : samplingFloorCents === null ? "sparse"
+      : samplingFloorCents <= assumptions.reserveCents ? "sampling"
+      : null,
     overdraftPpm: raw.risk.negative_balance_probability_ppm,
     minimumBalanceP10Cents: raw.risk.minimum_balance_p10_cents,
     minimumBalanceP50Cents: raw.risk.minimum_balance_p50_cents,
@@ -90,9 +109,19 @@ function runBuilt(
   fixedOrders?: ReadonlySet<number>
 ): EvalResult {
   try {
-    const raw = fixedOrders === undefined
-      ? runScenario(scenario)
-      : runScenarioWithFixedEvents(scenario, fixedOrders);
+    // A schedule with no possible random variation has an exact model low,
+    // even for one path. Never infer this from a small sample of equal lows.
+    const canVary = (assumptions.surpriseProbabilityPpm > 0 &&
+      assumptions.surpriseIntervalDays <= assumptions.horizonDays) ||
+      scenario.events.some((event: LedgerScenarioEvent, index: number) =>
+        !fixedOrders?.has(index) && (
+          (event.type === "income" && assumptions.incomeVariationMin !== assumptions.incomeVariationMax) ||
+          (event.type === "expense" && assumptions.expenseVariationMin !== assumptions.expenseVariationMax)
+        ));
+    let floor: number | null = null;
+    const raw = runScenarioWithFixedEvents(scenario, fixedOrders ?? new Set(), (minimums) => {
+      floor = canVary ? samplingFloor(minimums, assumptions.quantileNum / assumptions.quantileDen) : minimums[0];
+    });
     if (!raw.risk || !raw.forecast) {
       return fail("UNKNOWN_ERROR", "The engine returned a result without a forecast.");
     }
@@ -106,7 +135,7 @@ function runBuilt(
     });
     return {
       status: "ok",
-      outcome: outcomeFrom(raw, assumptions, scenario),
+      outcome: outcomeFrom(raw, assumptions, scenario, floor),
       rows,
       debtMinimums: debtMinimumsFromEvents(orderedEvents),
     };

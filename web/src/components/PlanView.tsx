@@ -20,7 +20,7 @@ import {
   type EditResult,
 } from "@/lib/ledger-edits";
 import { explainEngineCode, formatDollarsInput, formatMoney, formatProbability } from "@/lib/money-format";
-import { evenSetAside, formatCautiousSpend } from "@/lib/present";
+import { evenSetAside, formatCautiousSpend, spendingCaution } from "@/lib/present";
 import {
   evaluateBillAmount,
   evaluateExtraDebtPayment,
@@ -111,6 +111,7 @@ function Compare({
   showGuidance,
   note,
   onKeep,
+  purchaseDate,
 }: {
   title: string;
   base: ModelOutcome;
@@ -118,6 +119,7 @@ function Compare({
   showGuidance: boolean;
   note: string;
   onKeep?: (rows: ComparisonRow[]) => void;
+  purchaseDate?: string;
 }) {
   if (next.status === "error") {
     return (
@@ -128,6 +130,11 @@ function Compare({
   }
   const compared = next.outcome;
   const rows = comparisonRows(base, compared, showGuidance);
+  const low = next.rows.find(row => row.date === compared.projectedLowDate &&
+    row.balance_after_cents === compared.projectedLowCents && row.amount_cents < 0);
+  const firstBill = next.rows.find(row =>
+    row.date >= (purchaseDate ?? "") && (row.source?.kind === "bill" || row.source?.kind === "debt-minimum")
+  );
   return (
     <div className="min-w-0 rounded-xl border border-line bg-inset p-4">
       <h3 className="text-base font-semibold">{title}</h3>
@@ -159,6 +166,14 @@ function Compare({
           The chance of running short is the share of simulated plans that went below zero, not measured odds.
         </p>
       )}
+      <p className="mt-3 text-sm">
+        The scheduled low is {formatMoney(compared.projectedLowCents)} on {formatDateLabel(compared.projectedLowDate)}
+        {low ? ` after ${low.name}` : " at opening"}. Your reserve is {formatMoney(compared.reserveCents)}.
+        {purchaseDate && (firstBill
+          ? ` First obligation on or after the purchase date — ${firstBill.name}, ${formatMoney(-firstBill.amount_cents)} on ${formatDateLabel(firstBill.date)}.`
+          : " No bill or debt minimum is scheduled from this date through the end of the plan.")}
+      </p>
+      {showGuidance && compared.caution && <Notice tone="warning">{spendingCaution(compared)}</Notice>}
       {note && <p className="mt-3 text-sm text-muted">{note}</p>}
       {onKeep && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -243,6 +258,7 @@ function PlanBaseline({ base, showGuidance }: { base: ModelOutcome; showGuidance
             </div>
           )}
         </dl>
+        {showGuidance && base.caution && <Notice tone="warning">{spendingCaution(base)}</Notice>}
         {!showGuidance && (
           <p className="mt-3 text-sm text-muted">
             Modeled risk and the cautious amount stay hidden until the schedule has usable bill dates.
@@ -803,6 +819,7 @@ export function PlanView({
               title="How this changes the plan"
               base={base}
               next={purchase}
+              purchaseDate={purchaseDate}
               showGuidance={showGuidance}
               onKeep={(rows) =>
                 keepComparison(
@@ -813,7 +830,9 @@ export function PlanView({
               }
               note={
                 showGuidance && purchase.status === "ok"
-                  ? purchase.outcome.safeSpendCents >= 0
+                  ? purchase.outcome.safeSpendCents >= 0 && purchase.outcome.caution
+                    ? ""
+                    : purchase.outcome.safeSpendCents >= 0
                     ? `In this simulation the ${cautiousAmountShortName(base.quantileNum, base.quantileDen)} stays at or above zero after the purchase. That is a model estimate, not a guarantee.`
                     : purchase.outcome.reserveCents > 0
                       ? "In this simulation, the selected modeled low point is below your reserve after the purchase. That does not necessarily mean the balance falls below zero."

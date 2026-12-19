@@ -3,6 +3,7 @@ import { addDaysIso, calendarMonthWindow, formatDateLabel, previousMonthWindow, 
 import { formatMoney } from "./money-format";
 import { firstBillOutsideWindow, unresolvedPastOneTimeSlots, unresolvedPastRecurringSlots } from "./scenario-builder";
 import type { LedgerState, LiabilityItem, TransactionItem } from "./types";
+import type { ModelOutcome } from "./scenarios";
 import type { Section } from "./sections";
 
 export interface TimelineLike {
@@ -456,4 +457,19 @@ export function evenSetAside(
   if (!Number.isInteger(months) || months < 1 || months > 120) return null;
   const perMonthCents = Math.floor(targetCents / months);
   return { perMonthCents, remainderCents: targetCents - perMonthCents * months };
+}
+
+/** Keep the estimate visible without turning an uncertain sign into permission. */
+export function spendingCaution(outcome: ModelOutcome): string | null {
+  const reserve = formatMoney(outcome.reserveCents);
+  switch (outcome.caution) {
+    case "schedule":
+      return `The schedule reaches ${formatMoney(outcome.projectedLowCents)} on ${formatDateLabel(outcome.projectedLowDate)}, at or below your ${reserve} reserve. Hold off on extra spending.`;
+    case "sparse":
+      return "Too few modeled futures to check this rank. Increase the number under Advanced before relying on this estimate.";
+    case "sampling":
+      return `Allowing for sampling error, the modeled low could be ${formatMoney(outcome.samplingFloorCents!)} or less against a ${reserve} reserve. Hold off on extra spending. A different sample can change the estimate.`;
+    case null:
+      return null;
+  }
 }

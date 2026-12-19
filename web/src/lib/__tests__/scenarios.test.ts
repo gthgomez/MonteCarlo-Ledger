@@ -11,6 +11,7 @@ import {
   evaluateLedger,
   evaluateMonthlySetAside,
   evaluatePurchase,
+  samplingFloor,
 } from "../scenarios";
 import { LedgerState, SAMPLE_LEDGER_STATE } from "../types";
 
@@ -540,8 +541,8 @@ test("an extra debt payment is frozen against bill variance but the linked minim
   assert.equal(result.status, "ok");
   if (result.status !== "ok") return;
   assert.deepEqual(result.rows.map(({ date, amount_cents }) => [date, amount_cents]), [
-    [AS_OF, -98_000],
     [AS_OF, -10_000],
+    [AS_OF, -98_000],
   ]);
   assert.equal(result.outcome.projectedLowCents, -8_000);
   assert.equal(result.outcome.safeSpendCents, -3_000);
@@ -656,4 +657,77 @@ test("public scenarios reject an adapter-private fixed field", () => {
       }),
     /fixed is not a contract event field/
   );
+});
+
+test("MC-F10: all 100 seeds retain Alpha results after renaming, with no positive spending guidance", () => {
+  const state = emptyLedger(13_850);
+  state.payments = [{
+    id: "bill", name: "Zulu", recurrence: "One-time", amount_cents: 5_500, due_date: "2027-02-02",
+  }];
+  const debt = {
+    id: "debt", name: "Alpha", balance_cents: 3_000, min_payment_cents: 3_000,
+    apr_basis_points: 0, due_day_of_month: 2,
+  };
+  const samples: number[] = [];
+  for (let seed = 0; seed < 100; seed++) {
+    const run = (name: string) => {
+      const result = evaluateLedger({ ...state, liabilities: [{ ...debt, name }] }, "2027-02-01", {
+        ...DEFAULT_ASSUMPTIONS, seed, runs: 500, expenseVariationMin: -10, expenseVariationMax: 10,
+        surpriseProbabilityPpm: 500_000, surpriseAmountMin: 900, surpriseAmountMax: 1_400,
+      });
+      assert.equal(result.status, "ok");
+      return result.outcome;
+    };
+    const original = run("Alpha");
+    assert.equal(original.projectedLowCents, 5_350);
+    assert.equal(original.caution, "sampling");
+    assert.deepEqual(run("Zulu Z"), original);
+    samples.push(original.safeSpendCents);
+  }
+  assert.deepEqual([Math.min(...samples), Math.max(...samples), samples[42]], [-282, 212, -29]);
+  assert.equal(samples.filter((value) => value > 0).length, 45);
+});
+
+test("lower sampling rank, sparse paths and an exact reserve boundary", () => {
+  // 500 * (.1 - .060736...) = 19.63, so take the 20th order statistic.
+  assert.equal(samplingFloor(Array.from({ length: 500 }, (_, i) => i + 1), .1), 20);
+  assert.equal(samplingFloor(Array(29).fill(5), .9), null);
+  assert.equal(samplingFloor(Array(100).fill(5), .1), null);
+  const state = emptyLedger(50_000);
+  state.payments = [{ id: "rent", name: "Rent", recurrence: "One-time", amount_cents: 30_000, due_date: AS_OF }];
+  for (const reserveCents of [19_999, 20_000, 20_001]) {
+    const result = evaluateLedger(state, AS_OF, { ...DEFAULT_ASSUMPTIONS, surpriseProbabilityPpm: 0, reserveCents });
+    assert.equal(result.status, "ok");
+    assert.equal(result.outcome.projectedLowCents, 20_000);
+    assert.equal(result.outcome.safeSpendCents, 20_000 - reserveCents);
+    assert.equal(result.outcome.caution, reserveCents < 20_000 ? null : "schedule");
+  }
+});
+
+test("reordering distinct and duplicate expenses cannot change seeded risk, and duplicates get separate draws", () => {
+  const state = emptyLedger(50_000);
+  const bill = { id: "a", name: "Rent", recurrence: "One-time", amount_cents: 10_000, due_date: AS_OF } as const;
+  state.payments = [bill, { ...bill, id: "b" }, { ...bill, id: "c", amount_cents: 5_000 }];
+  const params = { ...DEFAULT_ASSUMPTIONS, surpriseProbabilityPpm: 0, expenseVariationMin: -10, expenseVariationMax: 10 };
+  const first = evaluateLedger(state, AS_OF, params);
+  const second = evaluateLedger({ ...state, payments: [...state.payments].reverse() }, AS_OF, params);
+  assert.equal(first.status, "ok");
+  assert.equal(second.status, "ok");
+  assert.deepEqual(second.outcome, first.outcome);
+  state.payments.pop();
+  const single = evaluateLedger(state, AS_OF, { ...params, runs: 1, seed: 0 });
+  assert.equal(single.status, "ok");
+  // A shared draw on two $100 bills would leave a multiple of $2.
+  assert.equal(single.outcome.endingBalanceP50Cents, 50_000 - 10_600 - 10_500);
+});
+
+test("one path only supports a margin when variation is structurally impossible", () => {
+  const state = emptyLedger(50_000);
+  state.payments = [{ id: "rent", name: "Rent", recurrence: "One-time", amount_cents: 30_000, due_date: AS_OF }];
+  for (const chance of [0, 1]) {
+    const result = evaluateLedger(state, AS_OF, { ...DEFAULT_ASSUMPTIONS, runs: 1, surpriseProbabilityPpm: chance });
+    assert.equal(result.status, "ok");
+    assert.equal(result.outcome.safeSpendCents, 20_000);
+    assert.equal(result.outcome.caution, chance === 0 ? null : "sparse");
+  }
 });

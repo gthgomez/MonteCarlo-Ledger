@@ -521,7 +521,11 @@ function validateSimulationParams(p: any): void {
   simInt(p, "reserve_cents", "INVALID_AMOUNT", 0, Number.MAX_SAFE_INTEGER);
 }
 
-function runExpandedScenario(scenario: any, fixedOrders?: ReadonlySet<number>): any {
+function runExpandedScenario(
+  scenario: any,
+  fixedOrders?: ReadonlySet<number>,
+  onMinimums?: (sortedMinimums: readonly number[]) => void
+): any {
   const { events, asOf, horizon, windowEnd } = expand(scenario);
   const base = sortEvents(events);
   const start = BigInt(requireCents(scenario.starting_balance_cents, "starting_balance_cents"));
@@ -587,6 +591,8 @@ function runExpandedScenario(scenario: any, fixedOrders?: ReadonlySet<number>): 
   endings.sort((a, b) => a - b);
   minimums.sort((a, b) => a - b);
 
+  onMinimums?.(minimums);
+
   const pct = (arr: number[], num: number, den: number) => nearestRank(arr, num, den);
 
   const safePct = (arr: number[], num: number, den: number) =>
@@ -619,9 +625,10 @@ export function runScenario(scenario: any): any {
  */
 export function runScenarioWithFixedEvents(
   scenario: any,
-  fixedOrders: ReadonlySet<number>
+  fixedOrders: ReadonlySet<number>,
+  onMinimums?: (sortedMinimums: readonly number[]) => void
 ): any {
-  return runExpandedScenario(scenario, fixedOrders);
+  return runExpandedScenario(scenario, fixedOrders, onMinimums);
 }
 
 export function runScenarioSafe(scenario: any): any {
