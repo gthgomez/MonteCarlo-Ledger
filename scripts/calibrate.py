@@ -8,11 +8,14 @@ The scorer only needs integer outcomes and forecasts, never a live ledger.
 
 from __future__ import annotations
 
+import argparse
 import json
 from dataclasses import dataclass
 from datetime import date, timedelta
 from fractions import Fraction
+from pathlib import Path
 
+from monte_carlo_ledger.contract import ContractError
 from monte_carlo_ledger.guidance import run_decision
 
 HOLDOUTS = (date(2027, 1, 1), date(2027, 2, 1), date(2027, 3, 1))
@@ -120,5 +123,76 @@ def synthetic_report(shift_days: int = 3):
     }
 
 
+def historical_report(study: dict):
+    """Score independently archived snapshots against complete observed daily lows.
+
+    Sources must have been frozen before each forecast date. Never reconstruct
+    the schedule from a current database containing future edits. Self-reported
+    provenance and consent must be verified separately before research use.
+    """
+    evidence = study["evidence"]
+    if evidence not in ("synthetic", "consented"):
+        raise ValueError("Unknown evidence type")
+    horizon = study["horizon_days"]
+    if type(horizon) is not int or horizon not in (1, 7):
+        raise ValueError("Choose daily or weekly holdouts")
+    origins = [date.fromisoformat(day) for day in study["origins"]]
+    if not origins or len(origins) > 366:
+        raise ValueError("Require 1 to 366 frozen origins")
+    if any((b - a).days < horizon for a, b in zip(origins, origins[1:])):
+        raise ValueError("Overlapping or unordered holdouts")
+    expected = {d.isoformat() for d in origins}
+    if set(study["snapshots"]) != expected:
+        raise ValueError("Incomplete snapshots")
+
+    def cents(value):
+        if type(value) is not int or abs(value) > 10**12:
+            raise ValueError("Invalid cents")
+        return value
+
+    issued = {}
+    for origin in origins:
+        snapshot = study["snapshots"][origin.isoformat()]
+        cutoff = date.fromisoformat(snapshot["known_on"])
+        if cutoff >= origin or len(snapshot["schedule"]) > 500:
+            raise ValueError("Invalid snapshot date or size")
+        schedule = tuple(
+            Entry(date.fromisoformat(row["day"]), cents(row["cents"]), cutoff)
+            for row in snapshot["schedule"]
+        )
+        if any(not origin <= row.day < origin + timedelta(days=horizon) for row in schedule):
+            raise ValueError("Scheduled date outside holdout window")
+        issued[origin] = predict(origin, cents(snapshot["opening_cents"]), schedule, horizon)
+
+    # Keep holdouts inaccessible to forecasting. Require a complete match so
+    # difficult days can never disappear from the denominator.
+    actual = study["daily_lows"]
+    dates = {origin + timedelta(days=i) for origin in origins for i in range(horizon)}
+    if set(actual) != {d.isoformat() for d in dates}:
+        raise ValueError("Missing or extra observed days")
+    pairs = {"scheduled": [], "simulated": []}
+    for origin, forecasts in issued.items():
+        realized = min(
+            cents(actual[(origin + timedelta(days=i)).isoformat()]) for i in range(horizon)
+        )
+        if realized > study["snapshots"][origin.isoformat()]["opening_cents"]:
+            raise ValueError("Observed low must include opening cash")
+        for method, prediction in forecasts.items():
+            pairs[method].append((prediction, realized))
+    return {"evidence": evidence, "horizon_days": horizon,
+            **{key: score(rows) for key, rows in pairs.items()}}
+
+
 if __name__ == "__main__":
-    print(json.dumps([synthetic_report(0), synthetic_report()], indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--study", type=Path, help="Local frozen holdouts, one evidence type only")
+    args = parser.parse_args()
+    if args.study:
+        try:
+            report = historical_report(json.loads(args.study.read_text(encoding="utf-8")))
+        except (ContractError, OSError, TypeError, ValueError, KeyError, OverflowError,
+                AttributeError, RecursionError):
+            parser.error("Cannot score these holdouts. Check snapshots, dates and integer cents.")
+    else:
+        report = [synthetic_report(0), synthetic_report()]
+    print(json.dumps(report, indent=2))

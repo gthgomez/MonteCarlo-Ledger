@@ -29,3 +29,22 @@ def test_future_knowledge_rejected_and_nontrivial_brier_arithmetic():
         "n": 1, "mean_absolute_error_cents": "1000", "false_reassurance_count": 0,
         "covered_count": 1, "brier": "9/16",
     }
+
+
+def test_historical_score_requires_frozen_dates_and_complete_observations():
+    from scripts.calibrate import historical_report
+
+    snapshot = {"opening_cents": 10_000, "known_on": "2026-12-31",
+                "schedule": [{"day": "2027-01-01", "cents": -1_000}]}
+    study = {"evidence": "synthetic", "origins": ["2027-01-01"], "horizon_days": 1,
+             "snapshots": {"2027-01-01": snapshot}, "daily_lows": {"2027-01-01": 3000}}
+    assert historical_report(study)["scheduled"]["mean_absolute_error_cents"] == "6000"
+    study["daily_lows"] = {}
+    with pytest.raises(ValueError, match="observed"):
+        historical_report(study)
+    snapshot["known_on"] = "2027-01-02"
+    with pytest.raises(ValueError, match="snapshot"):
+        historical_report(study)
+    study["origins"].append("2027-01-01")
+    with pytest.raises(ValueError, match="Overlapping"):
+        historical_report(study)

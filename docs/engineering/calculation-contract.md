@@ -130,3 +130,45 @@ labelled as guidance, never as canonical financial truth.
 Any change that alters the meaning of these outputs (percentile convention, horizon semantics,
 event ordering, probability units) must update the contract under `/contracts` and this document in
 the same change.
+
+## Historical scoring protocol
+
+Run `python scripts/calibrate.py` for synthetic punctual and delayed pay.
+The exercise uses the first seven days of January, February and March
+2027. One forecast spans each week. Daily forecasts refresh at each open.
+There is no fitting step. The independent comparator adds scheduled cents
+income first and includes opening cash. The variable model uses 500 paths,
+seed 42, ±10% variation on checks and payments, no surprises and a $50 reserve.
+
+Run `python scripts/calibrate.py --study <local-file>` on a separately
+consented, minimized archive only after verifying its provenance. Keep the
+file outside source control. An example with a single synthetic issue follows.
+
+```json
+{
+  "evidence": "synthetic",
+  "horizon_days": 1,
+  "origins": ["2027-01-01"],
+  "snapshots": {
+    "2027-01-01": {
+      "known_on": "2026-12-31",
+      "opening_cents": 10000,
+      "schedule": [{"day": "2027-01-01", "cents": -1000}]
+    }
+  },
+  "daily_lows": {"2027-01-01": 3000}
+}
+```
+
+Freeze dates and forecasts before observing results. Use each issue's prior
+closing cash and only pay and expenses known by that close. Keep one
+evidence type per file (`synthetic` or `consented`). The program cannot
+verify consent or detect falsely backdated data. Use complete, nonoverlapping
+one-day or seven-day windows. Include each opening in the realized daily low.
+Score the minimum of those lows over the window. Mean absolute error compares
+the forecast median with that minimum in cents. Coverage counts observations
+inside inclusive P10–P90. False reassurance counts realized reserve breaches
+when P10 strictly exceeded reserve. Brier is mean squared error on the
+probability of falling strictly below reserve. Ratios remain exact fractions.
+These controls test the scoring procedure. They do not establish accuracy
+for customers.
