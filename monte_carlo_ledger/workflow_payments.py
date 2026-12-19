@@ -116,7 +116,7 @@ def _undo_payment():
     ).lower() != "y":
         return
     try:
-        db_manager.undo_occurrence_payment(row["occurrence_id"], row["transaction_id"])
+        db_manager.undo_occurrence_payment(row)
     except ValueError as exc:
         cprint(f"Payment unchanged. {exc}", Theme.YELLOW)
     else:
