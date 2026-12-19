@@ -17,7 +17,7 @@ function valid(item: Transfer) {
 
 export function transfer(from: string, to: string, date: string, amount: string, today: string): Transfer {
   const item = { from: from.trim(), to: to.trim(), date, cents: parseDollarsToCents(amount) ?? 0 };
-  if (!valid(item) || date > today) {
+  if (!valid(item) || /[\u0000-\u001f\u007f]/.test(item.from + item.to) || date > today) {
     throw Error("Use two different account labels, a date through today and a positive amount with at most two decimals.");
   }
   return item;
@@ -62,4 +62,14 @@ export async function saveTransfers(ledger: string, previous: string | null, ent
       catch { return { ok: false, error: "Check local storage and reload before retrying this transfer." }; }
     }));
   if (!result.ok) throw Error(result.error);
+}
+
+// A file is untrusted. Accept only the exact journal format our export writes.
+export function previewTransfers(raw: string, today: string): Transfer[] {
+  const entries = readTransfers(raw);
+  if (Object.keys(JSON.parse(raw)).length !== 2 || !entries.length || entries.some(row => row.date > today || Object.keys(row).length !== 4 ||
+    /[\u0000-\u001f\u007f]/.test(row.from + row.to))) {
+    throw Error("Invalid transfer backup");
+  }
+  return entries;
 }

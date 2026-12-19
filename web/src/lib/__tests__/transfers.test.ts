@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { LEDGER_STORAGE_KEY, TRANSFER_STORAGE_KEY, saveLedgerChange } from "../persistence";
-import { commitTransfers, encodeTransfers, readTransfers, transfer } from "../transfers";
+import { commitTransfers, encodeTransfers, previewTransfers, readTransfers, transfer } from "../transfers";
 import { SAMPLE_LEDGER_STATE } from "../types";
 
 const today = "2026-12-01";
@@ -64,4 +64,15 @@ test("replacement requires the reviewed transfer revision, retains history on fa
   assert.equal(storage.getItem(LEDGER_STORAGE_KEY), ledger);
   assert.equal((await saveLedgerChange(replacement, reviewed, storage)).ok, true);
   assert.equal(storage.getItem(TRANSFER_STORAGE_KEY), null);
+});
+
+test("restore preserves identical movements and rejects foreign or future data", () => {
+  assert.deepEqual(previewTransfers(encodeTransfers([move,move])!, today), [move,move]);
+  for (const entries of [[], [{...move, date:"2027-01-01"}], [{...move, metadata:"foreign"}],
+    [{...move, cents:0.01}], [{...move, from:"Cash\nOther"}]]) {
+    assert.throws(() => previewTransfers(JSON.stringify({version:1,entries}),today));
+  }
+  assert.throws(() => previewTransfers(ledger,today));
+  assert.throws(() => previewTransfers(JSON.stringify({version:1,entries:[move],extra:1}),today));
+  assert.throws(() => transfer("A\nB", "C", today, "1", today));
 });
