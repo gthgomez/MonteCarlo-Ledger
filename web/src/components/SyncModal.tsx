@@ -625,10 +625,10 @@ export function SyncModal({
           indeterminate = applied.indeterminate === true;
           throw new Error(applied.error);
         }
+        setFilePassword("");
+        setVaultId(randomVaultId());
+        setPassphrase("");
         if (backup && token) {
-          setFilePassword("");
-          setVaultId(randomVaultId());
-          setPassphrase("");
           onSettingsRecovery({ status: "missing", reviewToken: token, message: "Backup restored. Review settings before spending." });
           const result = await resolveSettingsReview({ token, apply: async () => {
             const error = await onApplyRecoveredSettings(backup.settings);

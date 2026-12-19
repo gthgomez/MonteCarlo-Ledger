@@ -55,7 +55,7 @@ import {
   spendingThisMonth,
   transactionSumCents,
 } from "@/lib/present";
-import { evaluateLedger } from "@/lib/scenarios";
+import { evaluateLedger, planningMarginCents } from "@/lib/scenarios";
 import { SECTION_LABEL, SECTION_QUESTION, sectionFromHash, type Section } from "@/lib/sections";
 import { PersistenceResult, VAULT_ID_STORAGE_KEY } from "@/lib/sync-state";
 import { SAMPLE_LEDGER_STATE, type LedgerState } from "@/lib/types";
@@ -646,7 +646,13 @@ export default function Home() {
     if (rollbackUnverifiedRef.current) return { ok: false, error: LEDGER_RECOVERY_REQUIRED };
     if (settingsWriteInFlightRef.current) return { ok: false, error: SETTINGS_SAVE_BUSY };
     if (writeInFlightRef.current) return { ok: false, error: BUSY_SAVE_MESSAGE };
-    if (failedDraftKeysRef.current.size > 0 && !window.confirm(REPLACEMENT_DISCARD_DRAFT_MESSAGE)) {
+    const confirmPlain = !options.vaultId && !options.settingsReview &&
+      (!usingDemo || storedRaw !== null || currentVaultId || settingsRecoveryMissing || hasSavedDecisionSettings);
+    const warnings = [
+      failedDraftKeysRef.current.size > 0 ? REPLACEMENT_DISCARD_DRAFT_MESSAGE : "",
+      confirmPlain ? `Replace this ledger and disconnect its vault? Keep the vault ID, password and a backup first. This plain file has no settings. Use this browser’s ${assumptions.horizonDays}-day forecast, ${formatMoney(assumptions.reserveCents)} reserve, risk settings and budget targets for the replacement?` : "",
+    ].filter(Boolean);
+    if (warnings.length && !window.confirm(warnings.join("\n\n"))) {
       return { ok: false, error: REPLACEMENT_CANCELLED_MESSAGE };
     }
     return runLedgerWrite(async () => {
@@ -658,15 +664,15 @@ export default function Home() {
         // A vault restore supplies its required guard. A local file import has no
         // vault relationship, so it clears a guard from the ledger it replaces.
         settingsReview: options.settingsReview
-          ?? (options.vaultId ? undefined : { action: "clear" }),
+          ?? (options.vaultId ? undefined : { action: "clear", localFile: true }),
       });
       if (saved.ok) {
         showReplacedLedger(nextState);
         if (options.vaultId) {
           setCurrentVaultId(options.vaultId);
         } else {
+          setCurrentVaultId(undefined);
           if (options.settingsReview?.action === "require" && options.settingsReview.localFile) {
-            setCurrentVaultId(undefined);
             receiveSettingsRecovery({ status: "missing", reviewToken: options.settingsReview.token,
               message: "Checking settings from the backup before showing guidance." });
           } else {
@@ -1191,6 +1197,7 @@ export default function Home() {
     homeForecast = {
       copy,
       warning,
+      planningMargin: planningMarginCents(outcome),
       nextPayday: rows.find((row) => row.source?.kind === "scheduled-income") ?? null,
       startingBalanceCents: outcome.startingBalanceCents,
       safeSpendCents,
@@ -1382,7 +1389,7 @@ export default function Home() {
             />
           )}
           {section === "budget" && (
-            <GoalCheck room={showGuidance && forecast && !spendingCaution(forecast.outcome) ? forecast.outcome.safeSpendCents : null} />
+            <GoalCheck room={showGuidance && forecast ? planningMarginCents(forecast.outcome) : null} />
           )}
           {section === "bills" && (
             <fieldset disabled={savesPending} className="m-0 min-w-0 w-full border-0 p-0">

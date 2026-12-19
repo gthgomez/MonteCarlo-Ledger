@@ -453,3 +453,24 @@ test("encrypted replacement checks transfer journal and rolls back disconnection
   assert.equal(storage.getItem(journal),null);
   assert.equal(storage.getItem(VAULT_ID_STORAGE_KEY),null);
 });
+
+test("quota rollback makes room for the transfer journal before restoring it", () => {
+  const journal = "montecarlo_transfers_v1";
+  const storage = new FakeStorage();
+  storage.data.set(LEDGER_STORAGE_KEY, "prior");
+  storage.data.set(journal, "private transfers");
+  storage.data.set(VAULT_ID_STORAGE_KEY, "previous");
+  const set = storage.setItem.bind(storage);
+  storage.setItem = (key, value) => {
+    if (key === VAULT_ID_STORAGE_KEY && value === "incoming") throw Error("quota on vault");
+    if (key === journal && storage.getItem(LEDGER_STORAGE_KEY) !== "prior") throw Error("journal does not fit");
+    set(key, value);
+  };
+  const result = applyLedgerBundle(STATE,"incoming",1,storage,LEDGER_STORAGE_KEY,
+    {action:"require",token:"transfer-test",reason:"missing"});
+  const failure = expectFailure(result);
+  assert.equal(failure.indeterminate,undefined);
+  assert.equal(storage.getItem(journal),"private transfers");
+  assert.equal(storage.getItem(LEDGER_STORAGE_KEY),"prior");
+  assert.equal(storage.getItem(VAULT_ID_STORAGE_KEY),"previous");
+});

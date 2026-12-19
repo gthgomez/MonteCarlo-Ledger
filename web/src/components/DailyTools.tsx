@@ -4,14 +4,14 @@ import { useState } from "react";
 import { Button, fieldClass, GlassSurface } from "./ui";
 import { parseDollarsToCents } from "@/lib/ledger-edits";
 import type { Assumptions } from "@/lib/assumptions";
-import { formatMoney } from "@/lib/money-format";
+import { formatMoney, formatDollarsInput } from "@/lib/money-format";
 
 export function SafetySetup({current, save, busy}: {
   current: Assumptions;
   save: (next: Assumptions) => Promise<string | null>;
   busy: boolean;
 }) {
-  const [reserve, setReserve] = useState(String(current.reserveCents).padStart(3, "0").replace(/(\d{2})$/, ".$1"));
+  const [reserve, setReserve] = useState(formatDollarsInput(current.reserveCents));
   const [variation, setVariation] = useState("");
   const [initial, setInitial] = useState(JSON.stringify(current));
   const [message, setMessage] = useState("");
@@ -73,6 +73,7 @@ export function GoalCheck({room}: {room:number | null}) {
       </div>
       <p role="status">{room === null ? "Review the forecast on Home before setting amounts aside." :
         remaining === null ? "Enter amounts in dollars and cents." :
+        remaining === 0 ? "These goals leave no margin above the reserve. Consider a smaller goal." :
         remaining < 0 ? `Estimated gap after both goals and reserve: ${formatMoney(-remaining)}. Try a smaller or later goal.` :
         `Estimated room after both goals and reserve: ${formatMoney(remaining)}. Actual costs and pay may differ.`}</p>
     </details>

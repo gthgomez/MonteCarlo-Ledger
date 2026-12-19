@@ -431,6 +431,10 @@ test("a local replacement clears the review guard only after the ledger is verif
     ...(JSON.parse(JSON.stringify(SAMPLE_LEDGER_STATE)) as typeof SAMPLE_LEDGER_STATE),
     updated_at: "2026-11-25T00:00:00.000Z",
   };
+  page.once("dialog", async dialog => {
+    expect(dialog.message()).toContain("This plain file has no settings");
+    await dialog.accept();
+  });
   await page.locator('input[type="file"]').setInputFiles({
     name: "replacement.json",
     mimeType: "application/json",

@@ -68,3 +68,8 @@ web/dist-test/
 web/test-results/
 *.tsbuildinfo
 *.bak
+
+# Private sync files and recovery traces
+.ledger-sync.json
+*.pre-pull-backup
+web/test-results-libsql/

@@ -32,7 +32,7 @@ export const LEDGER_LOCK_NAME = "montecarlo-ledger-write";
 /** A vault restore must add a guard; a local replacement must clear one. */
 export type SettingsReviewChange =
   | { action: "require"; localFile?: true; token: string; reason: SettingsReviewReason }
-  | { action: "clear" };
+  | { action: "clear"; localFile?: true };
 
 export interface SettingsReviewApplyResult {
   ok: boolean;
@@ -57,11 +57,12 @@ export interface LedgerChangeOptions {
   signal?: AbortSignal;
   /** Restores/imports must fail closed when the Web Locks API is unavailable. */
   requireLock?: boolean;
+  /** Exact transfer journal authorized for removal during replacement. */
+  expectedTransfers?: string | null;
   /**
    * Vault restores pass a required guard so the ledger and its review state are
    * one recoverable bundle. Imports/demo resets clear the previous guard.
    */
-  expectedTransfers?: string | null;
   settingsReview?: SettingsReviewChange;
 }
 
@@ -133,7 +134,7 @@ export function applyLedgerBundle(
       reviewPrevious = storage.getItem(SETTINGS_REVIEW_STORAGE_KEY);
       previous.push([SETTINGS_REVIEW_STORAGE_KEY, reviewPrevious]);
     }
-    previous.push([ledgerKey, storage.getItem(ledgerKey)]);
+    const previousLedger = storage.getItem(ledgerKey);
     if (vaultId) {
       previous.push([VAULT_ID_STORAGE_KEY, storage.getItem(VAULT_ID_STORAGE_KEY)]);
       if (syncRevision !== undefined) {
@@ -169,13 +170,16 @@ export function applyLedgerBundle(
         if (storage.getItem(TRANSFER_STORAGE_KEY) !== null) throw new Error("Cannot clear previous transfers");
       }
     }
-    if (settingsReview?.action === "require" && settingsReview.localFile) {
+    if (settingsReview?.localFile) {
       // Detach before replacement. Keep per-vault ancestry so manual reconnection
       // still requires the normal revision comparison.
       previous.push([VAULT_ID_STORAGE_KEY, storage.getItem(VAULT_ID_STORAGE_KEY)]);
       storage.removeItem(VAULT_ID_STORAGE_KEY);
       if (storage.getItem(VAULT_ID_STORAGE_KEY) !== null) throw new Error("Cannot disconnect the previous vault");
     }
+    // Restore the old ledger first on rollback so its replacement cannot
+    // consume the storage needed to recover the journal and vault metadata.
+    previous.push([ledgerKey, previousLedger]);
     storage.setItem(ledgerKey, serialized);
     if (storage.getItem(ledgerKey) !== serialized) {
       throw new Error("the stored ledger did not match the change");
