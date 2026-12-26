@@ -12,13 +12,10 @@ import {
   ChartNoAxesCombined,
   CheckCircle2,
   ChevronRight,
-  Database,
   Home as HomeIcon,
   Layers,
   Plus,
-  Shield,
   Sparkles,
-  TrendingUp,
   Zap,
 } from "lucide-react";
 import type { TimelineRow } from "@/contract/engine";
@@ -27,15 +24,16 @@ import { formatDateLabel } from "@/lib/dates";
 import { createStarterLedger, parseDollarsToCents } from "@/lib/ledger-edits";
 import { formatDollarsInput, formatMoney } from "@/lib/money-format";
 import { type Insight, type PlanSlice, type PositionCopy } from "@/lib/present";
-import { type Section } from "@/lib/sections";
+import { SECTION_QUESTION, type Section } from "@/lib/sections";
 import { type PersistenceResult } from "@/lib/sync-state";
 import type { IncomeItem, LedgerState, TransactionItem } from "@/lib/types";
-import { TimelineChart } from "./TimelineChart";
+import { CashSnapshot, ComingUp, PurchaseCheck, PurchaseTimeline, usePurchaseCheck } from "./PurchaseCheck";
 import { Button, Explain, fieldClass, Notice, StatusChip } from "./ui";
 
 /** Everything Home needs to draw a forecast. Absence of this object means no
  * forecast is shown; it never stands in for a cached or invented one. */
 export interface HomeForecast {
+  previewState: LedgerState | null;
   copy: PositionCopy;
   warning: string | null;
   payDependent: boolean;
@@ -67,8 +65,8 @@ interface HomeViewProps {
   recentActivity: TransactionItem[];
   openStarter?: boolean;
   forecast: HomeForecast | null;
-  onNavigate: (section: Section) => void;
-  onRecordPurchase?: () => void;
+  onNavigate: (section: Section, purchaseCents?: number) => void;
+  onRecordPurchase?: (cents?: number) => void;
   /** Another ledger edit is pending; onboarding and navigation wait for it. */
   saving?: boolean;
   initialReserveCents: number;
@@ -101,8 +99,8 @@ function ForecastBody({
   asOf: string;
   forecast: HomeForecast;
   usingDemo: boolean;
-  onNavigate: (section: Section) => void;
-  onRecordPurchase?: () => void;
+  onNavigate: (section: Section, purchaseCents?: number) => void;
+  onRecordPurchase?: (cents?: number) => void;
   saving: boolean;
 }) {
   const {
@@ -129,6 +127,10 @@ function ForecastBody({
     quantileDen,
     runs,
   } = forecast;
+  const context = React.useMemo(() => forecast.previewState
+    ? { state: forecast.previewState, asOf, reserve: reserveCents } : null,
+    [forecast.previewState, asOf, reserveCents]);
+  const check = usePurchaseCheck(context, horizonDays, usingDemo);
   const previewDays = Math.min(30, horizonDays);
   // The forecast records the first strict minimum, including opening cash.
   // Use the full timeline, even when the triggering payment is outside the preview.
@@ -160,6 +162,99 @@ function ForecastBody({
   const priorityInsights = uniqueInsights.slice(0, 2);
   const overflowInsights = uniqueInsights.slice(2);
 
+  const guidance = (
+    safeSpendCents !== null ? (
+      <section className={`mg-glass home-hero ${hasGap ? "home-hero-risk" : ""}`}>
+        {timingLimitCents !== undefined && (
+          <div className="mb-3 border-b border-line pb-2">
+            <h2 className="home-card-heading">Before pay clears</h2>
+            <div className="home-hero-value">{formatMoney(timingLimitCents)}</div>
+            <div className="text-sm text-muted">The estimate below assumes pay arrives on time.</div>
+          </div>
+        )}
+        <h2 className="home-card-heading">
+          <Layers size={24} className={hasGap ? "text-warning shrink-0" : "text-mg-cyan-bright shrink-0"} aria-hidden="true" />
+          <span>{spendLabel}</span>
+        </h2>
+        <p className={timingLimitCents === undefined ? "home-hero-value" : "text-lg font-semibold tabular-nums"}>{formatMoney(Math.abs(safeSpendCents))}</p>
+        <p className="home-hero-detail">{spendDetail}</p>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          {hasGap ? (
+            <StatusChip tone="danger">Below target reserve</StatusChip>
+          ) : exactShortfall ? (
+            <StatusChip tone="danger">Exact schedule shortfall</StatusChip>
+          ) : warning ? (
+            <StatusChip tone="warning">Estimate only</StatusChip>
+          ) : overdraftPpm > 0 ? (
+            <StatusChip tone="warning">Some modeled shortfalls</StatusChip>
+          ) : !isDefaultRank ? (
+            <StatusChip tone="warning">Rank {quantileNum}/{quantileDen} model</StatusChip>
+          ) : (
+            <span className="mg-pill">
+              <Zap size={14} aria-hidden="true" /> Within your plan
+            </span>
+          )}
+          <StatusChip tone={hasGap || exactShortfall ? "danger" : !isDefaultRank || overdraftPpm > 0 ? "warning" : "accent"}>
+            {horizonDays} days
+          </StatusChip>
+          <button
+            type="button"
+            className="mg-pill"
+            disabled={saving}
+            onClick={() => onNavigate("plan", check.plan?.cents)}
+          >
+            Explore a what-if <ArrowRight size={14} aria-hidden="true" />
+          </button>
+          {!usingDemo && (
+            <>
+              {!check.plan && (
+                <Button type="button" variant="quiet" className="min-h-9 px-3 text-xs" disabled={saving} onClick={() => onNavigate("plan")}>
+                  Check a purchase
+                </Button>
+              )}
+              {onRecordPurchase && (
+                <Button type="button" className="min-h-9 px-3 text-xs" disabled={saving} onClick={() => onRecordPurchase(check.plan?.cents)}>
+                  <Plus size={14} aria-hidden="true" /> Record a purchase
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </section>
+    ) : (
+      <section className="mg-glass home-hero home-hero-unavailable">
+        <h2 className="home-card-heading">
+          <AlertTriangle size={22} className="text-warning shrink-0" aria-hidden="true" />
+          <span>{guidanceIssue ? "Not enough information to suggest spending"
+            : payDependent ? "Wait for pay"
+            : "Hold off on extra spending"}</span>
+        </h2>
+        <p className="home-hero-detail mt-2 break-words" role="status">{guidanceIssue ?? warning}</p>
+        {exactShortfall && <StatusChip tone="danger">Exact schedule shortfall</StatusChip>}
+        {diagnosticCents !== null && (
+          <p className="mt-2 text-xs text-muted">
+            The model alone gives {formatMoney(diagnosticCents)}. This amount is unreliable for spending.
+          </p>
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("bills")}>
+            Review bills
+          </Button>
+          {warning && (usingDemo || !check.plan) && (
+            <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("plan", check.plan?.cents)}>
+              {usingDemo ? "Explore a what-if" : "Check a purchase"}
+            </Button>
+          )}
+          {!usingDemo && onRecordPurchase && (
+            <Button type="button" disabled={saving} onClick={() => onRecordPurchase(check.plan?.cents)}>
+              <Plus size={15} aria-hidden="true" /> Record a purchase
+            </Button>
+          )}
+        </div>
+      </section>
+    )
+  );
+
   return (
     <>
       {assumptionsChanged && (
@@ -173,121 +268,26 @@ function ForecastBody({
         </Notice>
       )}
       <div className="home-dashboard">
-      {/* Cash and reserve stay visible ahead of the full chart. */}
-      <div className="home-main-stack">
-        {safeSpendCents !== null ? (
-          <section className={`mg-glass-signature home-hero ${hasGap ? "home-hero-risk" : ""}`}>
-            {!hasGap && (
-              <div className="mg-art-clip" aria-hidden="true">
-                <img src="/assets/hero-wave.svg" alt="" className="mg-hero-wave" />
-              </div>
-            )}
-            {timingLimitCents !== undefined && (
-              <div className="mb-3 border-b border-line pb-2">
-                <h2 className="home-card-heading">Before pay clears</h2>
-                <div className="home-hero-value">{formatMoney(timingLimitCents)}</div>
-                <div className="text-sm text-muted">The estimate below assumes pay arrives on time.</div>
-              </div>
-            )}
-            <h2 className="home-card-heading">
-              <Layers size={24} className={hasGap ? "text-warning shrink-0" : "text-mg-cyan-bright shrink-0"} aria-hidden="true" />
-              <span>{spendLabel}</span>
-            </h2>
-            <p className={timingLimitCents === undefined ? "home-hero-value" : "text-lg font-semibold tabular-nums"}>{formatMoney(Math.abs(safeSpendCents))}</p>
-            <p className="home-hero-detail">{spendDetail}</p>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              {hasGap ? (
-                <StatusChip tone="danger">Below target reserve</StatusChip>
-              ) : exactShortfall ? (
-                <StatusChip tone="danger">Exact schedule shortfall</StatusChip>
-              ) : warning ? (
-                <StatusChip tone="warning">Estimate only</StatusChip>
-              ) : overdraftPpm > 0 ? (
-                <StatusChip tone="warning">Some modeled shortfalls</StatusChip>
-              ) : !isDefaultRank ? (
-                <StatusChip tone="warning">Rank {quantileNum}/{quantileDen} model</StatusChip>
-              ) : (
-                <span className="mg-pill">
-                  <Zap size={14} aria-hidden="true" /> Within your plan
-                </span>
-              )}
-              <StatusChip tone={hasGap || exactShortfall ? "danger" : !isDefaultRank || overdraftPpm > 0 ? "warning" : "accent"}>
-                {horizonDays} days
-              </StatusChip>
-              <button
-                type="button"
-                className="mg-pill"
-                disabled={saving}
-                onClick={() => onNavigate("plan")}
-              >
-                Explore a what-if <ArrowRight size={14} aria-hidden="true" />
-              </button>
-              {!usingDemo && (
-                <>
-                  <Button type="button" variant="quiet" className="min-h-9 px-3 text-xs" disabled={saving} onClick={() => onNavigate("plan")}>
-                    Check a purchase
-                  </Button>
-                  {onRecordPurchase && (
-                    <Button type="button" className="min-h-9 px-3 text-xs" disabled={saving} onClick={onRecordPurchase}>
-                      <Plus size={14} aria-hidden="true" /> Record a purchase
-                    </Button>
-                  )}
-                </>
-              )}
-            </div>
-          </section>
-        ) : (
-          <section className="mg-glass home-hero home-hero-unavailable">
-            <h2 className="home-card-heading">
-              <AlertTriangle size={22} className="text-warning shrink-0" aria-hidden="true" />
-              <span>{guidanceIssue ? "Not enough information to suggest spending"
-                : payDependent ? "Wait for pay"
-                : "Hold off on extra spending"}</span>
-            </h2>
-            <p className="home-hero-detail mt-2 break-words" role="status">{guidanceIssue ?? warning}</p>
-            {exactShortfall && <StatusChip tone="danger">Exact schedule shortfall</StatusChip>}
-            {diagnosticCents !== null && (
-              <p className="mt-2 text-xs text-muted">
-                The model alone gives {formatMoney(diagnosticCents)}. This amount is unreliable for spending.
-              </p>
-            )}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("bills")}>
-                Review bills
+        {context ? (
+          <PurchaseCheck check={check} payday={nextPayday?.date ?? null}
+            planningMargin={planningMargin}>
+            {check.plan && !usingDemo && (
+              <Button type="button" variant="quiet" className="px-3 text-xs" disabled={saving}
+                onClick={() => onNavigate("plan", check.plan?.cents)}>
+                Review in Plan <ArrowRight size={14} aria-hidden="true" />
               </Button>
-              {warning && (
-                <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("plan")}>
-                  {usingDemo ? "Explore a what-if" : "Check a purchase"}
-                </Button>
-              )}
-              {!usingDemo && onRecordPurchase && (
-                <Button type="button" disabled={saving} onClick={onRecordPurchase}>
-                  <Plus size={15} aria-hidden="true" /> Record a purchase
-                </Button>
-              )}
-            </div>
-          </section>
-        )}
-
-        <div className="home-metrics-grid">
-          <section className="mg-glass home-metric-card">
-            <h2 className="home-metric-top text-sm font-semibold text-ink">
-              <Database size={19} aria-hidden="true" />
-              <span>Money available now</span>
-            </h2>
-            <p className="home-metric-value">{formatMoney(startingBalanceCents)}</p>
-            <p className="home-metric-detail">Recorded through today.</p>
-          </section>
-
-          <section className="mg-glass home-metric-card">
-            <h2 className="home-metric-top text-sm font-semibold text-ink">
-              <Shield size={19} aria-hidden="true" />
-              <span>Reserve</span>
-            </h2>
-            <p className="home-metric-value">{formatMoney(reserveCents)}</p>
-            <p className="home-metric-detail">Kept aside in your plan.</p>
-          </section>
-
+            )}
+          </PurchaseCheck>
+        ) : guidance}
+        <div className="home-side-stack">
+          <CashSnapshot startingBalanceCents={startingBalanceCents} reserveCents={reserveCents} />
+          <ComingUp rows={rows} plan={check.plan} />
+        </div>
+        <div className="home-main-stack">
+          {context && (warning || hasGap) && guidance}
+          <PurchaseTimeline plan={check.plan} asOf={asOf} opening={startingBalanceCents}
+            rows={rows} horizonDays={horizonDays} payday={nextPayday} />
+          {context && !warning && !hasGap && guidance}
           <section className="mg-glass home-metric-card">
             <h2 className="home-metric-top text-sm font-semibold text-ink">
               <ChartNoAxesCombined size={19} aria-hidden="true" />
@@ -302,31 +302,7 @@ function ForecastBody({
             </p>
           </section>
         </div>
-
-        <section className="mg-glass p-4 sm:px-6 sm:py-3.5">
-          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="home-card-heading">
-              <TrendingUp size={19} className="text-mg-cyan-bright shrink-0" aria-hidden="true" />
-              Projected cash flow (next {horizonDays} days)
-            </h2>
-            {nextPayday && (
-              <span className="text-xs text-muted">
-                Next payday: {formatDateLabel(nextPayday.date)} · {formatMoney(nextPayday.amount_cents)}
-              </span>
-            )}
-          </div>
-          <TimelineChart
-            asOf={asOf}
-            startingBalanceCents={startingBalanceCents}
-            events={rows}
-            horizonDays={horizonDays}
-            compact
-          />
-        </section>
-      </div>
-
-      {/* Right Column: Attention -> How This Works -> Next 30 Days */}
-      <div className="home-side-stack">
+        <div className="home-side-stack">
         <section className="mg-glass p-4 sm:px-5 sm:py-3.5">
           <h2 className="home-card-heading mb-2.5">
             <Bell size={18} className="text-mg-cyan-bright shrink-0" aria-hidden="true" />
@@ -617,12 +593,22 @@ export function HomeView({
 
   return (
     <div className="space-y-2.5">
-      {usingDemo && (
-        <section className="home-sample py-1.5 px-3.5">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <h2 className="text-sm font-semibold text-ink">Demo data — not your finances.</h2>
-            <p className="text-xs text-muted">Explore a sample household or start a plan with your own numbers.</p>
+      {forecast?.previewState && !(usingDemo && open) ? (
+        <div className="workspace-page-heading purchase-heading">
+          <div className="flex flex-wrap items-baseline gap-x-1 text-sm text-muted">
+            <h1>Home</h1><span>· No purchase is recorded.</span>
           </div>
+          <h2>Can I afford this<span className="hidden sm:inline"> purchase</span>?</h2>
+        </div>
+      ) : (
+        <div className="workspace-page-heading">
+          <h1>Home</h1>
+          <p>{usingDemo && open ? "Start a plan with your own numbers." : SECTION_QUESTION.home}</p>
+        </div>
+      )}
+      {usingDemo && (
+        <section className="home-sample purchase-sample">
+          <h2 className="text-sm font-semibold text-ink">Demo data — not your finances.</h2>
           <Button type="button" ref={startButton} className="min-h-9 px-3 text-xs" disabled={saving} onClick={() => setOpen(true)}>
             Enter my own numbers <ArrowRight size={14} aria-hidden="true" />
           </Button>
@@ -797,6 +783,7 @@ export function HomeView({
 
       {forecast && !(usingDemo && open) && (
         <ForecastBody
+          key={usingDemo ? "sample" : "private"}
           asOf={asOf}
           forecast={forecast}
           usingDemo={usingDemo}
