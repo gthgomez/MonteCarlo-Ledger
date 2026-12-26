@@ -43,11 +43,32 @@ test("private check-in, cushion, undo, diagnostics and free continuation", async
   await page.getByRole("button",{name:"Use the local timer"}).click();
   await page.getByRole("button",{name:"Finish check-in"}).click();
   await expect(page.getByText(/Time since opening/)).toBeVisible();
+  // The modeled low is already below reserve. Even a research offer must stay hidden.
+  await expect(page.getByRole("heading",{name:/gap to your safety reserve/i})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Stay free"})).toHaveCount(0);
+  expect(await balance()).toBe(50000);
+});
+
+test("only a completed, non-warning check-in may display the optional price exercise", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Enter my own numbers"}).click();
+  await page.getByLabel("Money you have now ($)").fill("5000");
+  await page.getByLabel("Cash to keep in reserve ($)").fill("100");
+  await page.getByLabel("A regular bill").fill("Utilities");
+  await page.getByLabel("Bill amount ($)").fill("30");
+  await page.getByRole("button",{name:"Save and show my plan"}).click();
+  await page.getByRole("heading",{name:"Money available now"}).waitFor();
+  await page.getByText("Time a daily check-in").click();
+  await page.getByRole("button",{name:"Use the local timer"}).click();
+  await expect(page.getByRole("button",{name:"Stay free"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Finish check-in"}).click();
   if (["month","year"].includes(process.env.NEXT_PUBLIC_PILOT_PRICE ?? "")) {
+    await expect(page.getByText(/Plus renews/)).toContainText(
+      process.env.NEXT_PUBLIC_PILOT_PRICE==="month"?"February 15, 2027":"January 15, 2028");
     await page.getByRole("button",{name:"Stay free"}).click();
     await expect(page.getByText("Continuing free.")).toBeVisible();
   } else await expect(page.getByText(/Plus renews/)).toHaveCount(0);
-  expect(await balance()).toBe(50000);
+  expect(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)!).current_balance_cents,LEDGER_STORAGE_KEY)).toBe(500000);
 });
 
 test("cash warning and transfer controls reflow at 320px with doubled text", async ({page}) => {

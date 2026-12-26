@@ -38,6 +38,14 @@ export const DEFAULT_ASSUMPTIONS: Assumptions = {
   reserveCents: 0,
 };
 
+// A starter plan can commit a reserve with its ledger. Both writers use
+// the same settings key, lock and encoding.
+export const ASSUMPTIONS_STORAGE_KEY = "montecarlo_financial_assumptions";
+export const ASSUMPTIONS_LOCK_NAME = "montecarlo-financial-settings-write";
+export function encodeAssumptions(values: Assumptions): string {
+  return JSON.stringify({ schemaVersion: 1, values });
+}
+
 export const UI_MAX_RUNS = 2_000;
 export const UI_MAX_HORIZON_DAYS = 730;
 

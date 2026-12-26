@@ -461,8 +461,23 @@ export function evenSetAside(
 
 /** Keep the estimate visible without turning an uncertain sign into permission. */
 export function spendingCaution(outcome: ModelOutcome): string | null {
+  const warning = modelCaution(outcome);
+  const dependency = outcome.incomeDependency;
+  if (!dependency) return warning;
+  const pay = dependency.deposits.map(({ name, date }) => `${name} (${formatDateLabel(date)})`).join(", ");
+  const bill = `${dependency.obligationName} on ${formatDateLabel(dependency.obligationDate)}`;
+  const pending = dependency.deposits.length > 1 ? "are all still pending" : "is still pending";
+  const timing = `Wait for pay to clear. If ${pay} ${pending} when you pay ${bill}, cash would fall to ` +
+    `${formatMoney(dependency.balanceCents)}, ${formatMoney(dependency.gapCents)} below your ` +
+    `${formatMoney(outcome.reserveCents)} reserve. The simulation assumes the entered pay dates.`;
+  return warning ? `${timing} ${warning}` : timing;
+}
+
+function modelCaution(outcome: ModelOutcome): string | null {
   const reserve = formatMoney(outcome.reserveCents);
   switch (outcome.caution) {
+    case "income":
+      return null;
     case "schedule": {
       const gap = outcome.reserveCents - outcome.projectedLowCents;
       const position = gap === 0 ? "exactly at" : `${formatMoney(gap)} below`;
@@ -475,6 +490,11 @@ export function spendingCaution(outcome: ModelOutcome): string | null {
     case null: {
       const limit = planningMarginCents(outcome);
       if (limit === null || limit >= outcome.safeSpendCents) return null;
+      if (outcome.timingLimitCents === limit) {
+        const window = outcome.horizonDays === 1 ? "today" : `in the first ${Math.min(7, outcome.horizonDays)} days`;
+        return `Use ${formatMoney(limit)} as your limit before pay clears. This leaves room for your bills if ` +
+          `deposits are three days late or no scheduled pay arrives ${window}. The higher model estimate assumes on-time pay.`;
+      }
       const schedule = outcome.projectedLowCents - outcome.reserveCents;
       const reason = schedule === limit
         ? `The scheduled low on ${formatDateLabel(outcome.projectedLowDate)} leaves only ${formatMoney(limit)} above your ${reserve} reserve.`

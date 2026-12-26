@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { SAMPLE_LEDGER_STATE } from "../types";
+import { ASSUMPTIONS_STORAGE_KEY, DEFAULT_ASSUMPTIONS } from "../assumptions";
+import { BUDGET_TARGETS_KEY } from "../budget-targets";
+import { SETTINGS_REVIEW_STORAGE_KEY } from "../settings-review";
 import {
   SYNC_STORAGE_KEY,
   VAULT_ID_STORAGE_KEY,
@@ -13,6 +16,8 @@ import {
 } from "../sync-state";
 import {
   applyLedgerBundle,
+  DEMO_MODE_KEY,
+  isDemoLedger,
   LEDGER_LOCK_NAME,
   LEDGER_STORAGE_KEY,
   LedgerLockManager,
@@ -473,4 +478,58 @@ test("quota rollback makes room for the transfer journal before restoring it", (
   assert.equal(storage.getItem(journal),"private transfers");
   assert.equal(storage.getItem(LEDGER_STORAGE_KEY),"prior");
   assert.equal(storage.getItem(VAULT_ID_STORAGE_KEY),"previous");
+});
+
+test("a blocked or interrupted sample marker never turns demo entries into private cash", async () => {
+  const storage = new FakeStorage();
+  storage.failOnKey = DEMO_MODE_KEY;
+  const options = { expectedRaw: null, demo: true };
+  const save = () => saveLedgerChange(STATE, options, storage, LEDGER_STORAGE_KEY, immediateLocks);
+  expectFailure(await save());
+  assert.equal(storage.getItem(LEDGER_STORAGE_KEY), null);
+  storage.failOnKey = null;
+  assert.ok((await save()).ok);
+  assert.ok(isDemoLedger(storage));
+  storage.setItem(DEMO_MODE_KEY, "switching");
+  assert.throws(() => isDemoLedger(storage), /uncertain/);
+});
+
+test("local restore saves all settings with the ledger or preserves each original key", async () => {
+  const storage = new FakeStorage();
+  storage.data = new Map([
+    [DEMO_MODE_KEY, "1"],
+    [LEDGER_STORAGE_KEY, "old cash"],
+    [ASSUMPTIONS_STORAGE_KEY, "old settings"],
+    [BUDGET_TARGETS_KEY, "old targets"],
+    [VAULT_ID_STORAGE_KEY, "old vault"],
+  ]);
+  const original = new Map(storage.data);
+  const replacementSettings = {
+    expectedRaw: "old settings", values: { ...DEFAULT_ASSUMPTIONS, reserveCents: 10001 },
+    budget: { expectedRaw: "old targets", values: { monthlyLimitCents: 15000, categories: {} } },
+  };
+  const save = (locks: LedgerLockManager | null = immediateLocks) => saveLedgerChange(STATE, {
+    expectedRaw: "old cash", demo: false, replacementSettings,
+    settingsReview: { action: "require", localFile: true, token: "local-test-import", reason: "settings-pending" },
+  }, storage, LEDGER_STORAGE_KEY, locks);
+  expectFailure(await save(null));
+  assert.deepEqual(storage.data, original);
+  for (const key of [DEMO_MODE_KEY, SETTINGS_REVIEW_STORAGE_KEY, ASSUMPTIONS_STORAGE_KEY,
+    BUDGET_TARGETS_KEY, LEDGER_STORAGE_KEY]) {
+    storage.failOnKey = key;
+    assert.equal(expectFailure(await save()).indeterminate, undefined, key);
+    assert.deepEqual(storage.data, original, key);
+  }
+  storage.failOnKey = null;
+  storage.setItem(ASSUMPTIONS_STORAGE_KEY, "newer settings");
+  expectFailure(await save());
+  assert.equal(storage.getItem(ASSUMPTIONS_STORAGE_KEY), "newer settings");
+  storage.setItem(ASSUMPTIONS_STORAGE_KEY, "old settings");
+  assert.ok((await save()).ok);
+  assert.equal(storage.getItem(SETTINGS_REVIEW_STORAGE_KEY), null);
+  assert.equal(storage.getItem(VAULT_ID_STORAGE_KEY), null);
+  assert.equal(isDemoLedger(storage), false);
+  assert.deepEqual(JSON.parse(storage.getItem(LEDGER_STORAGE_KEY)!), STATE);
+  assert.deepEqual(JSON.parse(storage.getItem(ASSUMPTIONS_STORAGE_KEY)!).values, replacementSettings.values);
+  assert.deepEqual(JSON.parse(storage.getItem(BUDGET_TARGETS_KEY)!), replacementSettings.budget.values);
 });

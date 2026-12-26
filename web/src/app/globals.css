@@ -1397,3 +1397,17 @@ dialog::backdrop {
     max-width: 100%;
   }
 }
+
+/* Reflow when enlarged text leaves less room beside the navigation rail.
+ * Viewport breakpoints alone cannot detect a larger document font. */
+@media (min-width: 64rem) {
+  .workspace-toolbar, .workspace-main { container-type: inline-size; }
+  @container (max-width: 45rem) {
+    .workspace-breadcrumb { display: none; }
+    .workspace-tools, .workspace-maintenance { flex-wrap: wrap; }
+    .workspace-maintenance { border: 0; padding-left: 0; }
+    .home-dashboard { grid-template-columns: minmax(0, 1fr); }
+    .home-metrics-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+    .home-metric-value, .home-metric-detail { margin-left: 0; }
+  }
+}

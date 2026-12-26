@@ -1,0 +1,79 @@
+{
+  "evidence": "synthetic",
+  "format": "Each schedule row is [day offset, signed cents, name, optional pay frequency]. Outcomes list actual [day offset, signed cents] postings in bank order, including same-day ties. All origins are seven-day holds, independently initialized, with 5000 cents reserved.",
+  "snapshots": {
+    "weekend": {
+      "issue": "2027-04-01", "known_on": "2027-03-31", "opening_cents": 15600,
+      "schedule": [[1, 26500, "Weekly wages", "Weekly"], [2, -17500, "Rent"], [5, -5000, "Phone"]]
+    },
+    "same-day": {
+      "issue": "2027-04-08", "known_on": "2027-04-07", "opening_cents": 13000,
+      "schedule": [[3, -20000, "Car"], [3, 25000, "Pay", "Bi-weekly"]]
+    },
+    "split-pay": {
+      "issue": "2027-04-15", "known_on": "2027-04-14", "opening_cents": 9000,
+      "schedule": [[1, 18000, "Wages", "Monthly"], [2, -16000, "Insurance"]]
+    },
+    "two-jobs": {
+      "issue": "2027-04-22", "known_on": "2027-04-21", "opening_cents": 12000,
+      "schedule": [[0, 4000, "Shift", "Weekly"], [1, 18000, "Freelance", "One-time"], [3, -20000, "Tuition"]]
+    },
+    "joint-delay": {
+      "issue": "2027-04-29", "known_on": "2027-04-28", "opening_cents": 21000,
+      "schedule": [[0, 12000, "Pay A", "Weekly"], [2, 11000, "Pay B", "Monthly"], [6, -25000, "Mortgage"]]
+    },
+    "no-income": {
+      "issue": "2027-05-06", "known_on": "2027-05-05", "opening_cents": 22000,
+      "schedule": [[0, -4000, "Heat"], [5, -14000, "Lease"]]
+    },
+    "funded": {
+      "issue": "2027-05-13", "known_on": "2027-05-12", "opening_cents": 50500,
+      "schedule": [[1, 24000, "Wages", "Monthly"], [3, -32500, "Loan"], [6, -5800, "Water"]]
+    },
+    "funded-no-pay": {
+      "issue": "2027-05-20", "known_on": "2027-05-19", "opening_cents": 27800,
+      "schedule": [[4, -12000, "Fuel"]]
+    },
+    "boundary": {
+      "issue": "2027-05-27", "known_on": "2027-05-26", "opening_cents": 17500,
+      "schedule": [[0, -12500, "Rent"]]
+    },
+    "prior-bill": {
+      "issue": "2027-06-03", "known_on": "2027-06-02", "opening_cents": 11000,
+      "schedule": [[0, -9000, "Medical"], [2, 15000, "Pay", "Bi-weekly"]]
+    }
+  },
+  "outcomes": {
+    "weekend": {
+      "friday": [[1, 26500], [2, -17500], [5, -5000]],
+      "monday": [[2, -17500], [4, 26500], [5, -5000]],
+      "absent": [[2, -17500], [5, -5000]]
+    },
+    "same-day": {
+      "income-first": [[3, 25000], [3, -20000]],
+      "debit-first": [[3, -20000], [3, 25000]]
+    },
+    "split-pay": {
+      "full": [[1, 18000], [2, -16000]],
+      "partial": [[1, 9000], [2, -16000], [4, 9000]],
+      "just-enough": [[1, 12000], [2, -16000], [4, 6000]]
+    },
+    "two-jobs": {
+      "both": [[0, 4000], [1, 18000], [3, -20000]],
+      "small-only": [[0, 4000], [3, -20000]],
+      "large-only": [[1, 18000], [3, -20000]]
+    },
+    "joint-delay": {
+      "neither": [[6, -25000]],
+      "one": [[2, 11000], [6, -25000]]
+    },
+    "no-income": {"debits": [[0, -4000], [5, -14000]]},
+    "funded": {
+      "absent": [[3, -32500], [6, -5800]],
+      "on-time": [[1, 24000], [3, -32500], [6, -5800]]
+    },
+    "funded-no-pay": {"bill-only": [[4, -12000]]},
+    "boundary": {"equal": [[0, -12500]]},
+    "prior-bill": {"late": [[0, -9000], [6, 15000]]}
+  }
+}

@@ -1,7 +1,7 @@
 import {
   expand, runScenarioWithFixedEvents, sortEvents, timelineRows, type TimelineRow, type DrawSlot,
 } from "../contract/engine";
-import { ContractError } from "../contract/money";
+import { ContractError, toSafeNumber } from "../contract/money";
 import { Assumptions, assumptionError, toSimulationConfig } from "./assumptions";
 import { addDaysIso, isIsoDate } from "./dates";
 import {
@@ -16,10 +16,20 @@ import {
 } from "./scenario-builder";
 import { LedgerState } from "./types";
 
+export interface IncomeDependency {
+  deposits: { name: string; date: string }[];
+  obligationName: string;
+  obligationDate: string;
+  balanceCents: number;
+  gapCents: number;
+}
+
 export interface ModelOutcome {
   safeSpendCents: number;
   samplingFloorCents: number | null;
-  caution: "schedule" | "sampling" | "sparse" | null;
+  caution: "schedule" | "sampling" | "sparse" | "income" | null;
+  incomeDependency?: IncomeDependency;
+  timingLimitCents?: number;
   overdraftPpm: number;
   belowReservePpm: number;
   minimumBalanceP10Cents: number;
@@ -43,13 +53,20 @@ export interface ModelOutcome {
   contractVersion: string;
 }
 
-/** Use the least headroom supported by the exact schedule, point estimate
- * and lower sampling bound. The contract point estimate already deducts the
+/** The raw contract point estimate is retained for diagnostics, not always actionable. */
+export function spendEstimateCents(outcome: ModelOutcome): number | null {
+  if (outcome.incomeDependency || outcome.samplingFloorCents === null) return null;
+  return outcome.caution && outcome.safeSpendCents >= 0 ? null : outcome.safeSpendCents;
+}
+
+/** Use the least headroom supported by the schedule, pay timing stress, point
+ * estimate and sampling bound. The contract point estimate already deducts the
  * reserve. Avoid unsafe integer differences at the edge of the money domain. */
 export function planningMarginCents(outcome: ModelOutcome): number | null {
-  if (outcome.samplingFloorCents === null) return null;
+  if (outcome.incomeDependency || outcome.samplingFloorCents === null) return null;
   const margin = Math.min(
     outcome.safeSpendCents,
+    outcome.timingLimitCents ?? outcome.safeSpendCents,
     outcome.projectedLowCents - outcome.reserveCents,
     outcome.samplingFloorCents - outcome.reserveCents,
   );
@@ -118,6 +135,72 @@ function outcomeFrom(
   };
 }
 
+function isScheduledPay(event: LedgerScenarioEvent): boolean {
+  return ledgerEventSource(event)?.kind === "scheduled-income";
+}
+
+// Two deterministic stress tests, never a prediction about actual posting.
+// Use canonical order and checked balances, including fixed purchases, linked
+// bills, adjustments and recorded deposits. No extra simulation or draw changes.
+function checkPayTiming(
+  scenario: { events: LedgerScenarioEvent[]; as_of: string; horizon_days: number },
+  outcome: ModelOutcome,
+  scheduledRows: readonly TimelineRow[],
+): void {
+  if (outcome.startingBalanceCents < outcome.reserveCents || !scenario.events.some(isScheduledPay)) return;
+  const week = Math.min(7, scenario.horizon_days);
+  // No scheduled income received by each obligation in the first week.
+  const missingRows = timelineRows({
+    ...scenario, horizon_days: week, events: scenario.events.filter(event => !isScheduledPay(event)),
+  });
+
+  // Across the full plan, move each unposted deposit three calendar days.
+  // If both stresses affect the same debit prefer the narrower delay case.
+  const delayed = scenario.events.map(event => isScheduledPay(event)
+    ? { ...event, date: addDaysIso(event.date, 3) } : event);
+  const lateRows = timelineRows({ ...scenario, events: delayed });
+  // Moving only income preserves the debit sequence, even for tied dates
+  // and labels. A later scheduled breach must not mask a nearer dependency.
+  function firstBreach(rows: readonly TimelineRow[]) {
+    let debit = 0;
+    for (const row of rows) {
+      if (row.amount_cents >= 0) continue;
+      debit++;
+      if (row.balance_after_cents < outcome.reserveCents) return { debit, row };
+    }
+  }
+  const missing = firstBreach(missingRows);
+  const late = firstBreach(lateRows);
+  const stress = missing && (!late || missing.debit < late.debit) ? missing : late;
+  const scheduled = firstBreach(scheduledRows);
+  if (scheduled && (!stress || stress.debit >= scheduled.debit)) return;
+  const row = stress?.row;
+  if (!row) {
+    // A funded plan need not imply that the full model estimate is available
+    // before pay. Keep its raw P10 and limit only the actionable planning room.
+    const margin = planningMarginCents(outcome);
+    if (margin === null || margin <= 0) return;
+    let low = outcome.projectedLowCents;
+    for (const rows of [missingRows, lateRows]) {
+      for (const event of rows) low = Math.min(low, event.balance_after_cents);
+    }
+    if (low - outcome.reserveCents < margin) outcome.timingLimitCents = low - outcome.reserveCents;
+    return;
+  }
+  const deposits = scenario.events
+    .filter((event, i) => isScheduledPay(event) && event.date <= row.date &&
+      (stress === missing || delayed[i].date > row.date))
+    .map(({ name, date }) => ({ name, date }));
+  outcome.caution ??= "income";
+  outcome.incomeDependency = {
+    deposits,
+    obligationName: row.name,
+    obligationDate: row.date,
+    balanceCents: row.balance_after_cents,
+    gapCents: toSafeNumber(BigInt(outcome.reserveCents) - BigInt(row.balance_after_cents)),
+  };
+}
+
 function runBuilt(
   scenario: any,
   assumptions: Assumptions,
@@ -152,9 +235,11 @@ function runBuilt(
       const source = ledgerEventSource(orderedEvents[index]);
       return source ? { ...row, source } : row;
     });
+    const outcome = outcomeFrom(raw, assumptions, scenario, floor, belowReservePpm);
+    checkPayTiming(scenario, outcome, rows);
     return {
       status: "ok",
-      outcome: outcomeFrom(raw, assumptions, scenario, floor, belowReservePpm),
+      outcome,
       rows,
       debtMinimums: debtMinimumsFromEvents(orderedEvents),
     };
@@ -269,7 +354,7 @@ export function evaluateIncomeDelay(
       if (source?.kind === "scheduled-income") return `0:${source.incomeId}`;
       return "1";
     });
-    const target = events.find((event) => ledgerEventSource(event)?.kind === "scheduled-income");
+    const target = events.find(isScheduledPay);
     if (!target) {
       return fail("NO_INCOME", "No paycheck is scheduled in this window.");
     }

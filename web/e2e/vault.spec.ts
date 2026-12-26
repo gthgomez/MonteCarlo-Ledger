@@ -47,11 +47,13 @@ test.describe("encrypted vault protocol", () => {
       },
     });
     expect(created.status()).toBe(201);
+    expect(created.headers()["cache-control"]).toBe("private, no-store");
 
     // A second client discovers the salt from public metadata (the original bug
     // derived a fresh salt and therefore a different auth token).
     const metadata = await request.get(`/api/vault/${vaultId}/metadata`);
     expect(metadata.status()).toBe(200);
+    expect(metadata.headers()["cache-control"]).toBe("private, no-store");
     expect((await metadata.json()).kdf_salt_b64).toBe(salt.toString("base64"));
 
     const reopened = derive(passphrase, Buffer.from((await metadata.json()).kdf_salt_b64, "base64"));
@@ -59,6 +61,7 @@ test.describe("encrypted vault protocol", () => {
       headers: { Authorization: `Bearer ${reopened.authToken}` },
     });
     expect(fetched.status()).toBe(200);
+    expect(fetched.headers()["cache-control"]).toBe("private, no-store");
     expect((await fetched.json()).revision).toBe(1);
 
     const wrongSaltKeys = derive(passphrase, crypto.randomBytes(16));
@@ -66,6 +69,7 @@ test.describe("encrypted vault protocol", () => {
       headers: { Authorization: `Bearer ${wrongSaltKeys.authToken}` },
     });
     expect(rejected.status()).toBe(401);
+    expect(rejected.headers()["cache-control"]).toBe("private, no-store");
   });
 
   test("two clients racing at the same revision: exactly one wins", async ({ request }) => {
@@ -107,6 +111,9 @@ test.describe("encrypted vault protocol", () => {
       }),
     ]);
     expect([a.status(), b.status()].sort()).toEqual([200, 409]);
+    for (const result of [a, b]) {
+      expect(result.headers()["cache-control"]).toBe("private, no-store");
+    }
 
     const winner = a.status() === 200 ? a : b;
     const loser = a.status() === 200 ? b : a;

@@ -11,7 +11,7 @@ import {
 import { dollarsToCents } from "@/lib/ledger-edits";
 import { formatMoney } from "@/lib/money-format";
 import { spendingCaution } from "@/lib/present";
-import { type ModelOutcome } from "@/lib/scenarios";
+import { spendEstimateCents, type ModelOutcome } from "@/lib/scenarios";
 import { Button, fieldClass, Notice, Panel } from "./ui";
 
 function draftFrom(assumptions: Assumptions) {
@@ -285,7 +285,9 @@ export function AdvancedView({
           </div>
           <div>
             <dt className="text-muted">Modeled amount at rank {outcome.quantileNum}/{outcome.quantileDen}</dt>
-            <dd className="font-medium tabular-nums">{formatMoney(outcome.safeSpendCents)}</dd>
+            <dd className="font-medium tabular-nums">
+              {spendEstimateCents(outcome) === null ? "Withheld" : formatMoney(outcome.safeSpendCents)}
+            </dd>
           </div>
           <div>
             <dt className="text-muted">Below reserve in modeled futures (ppm)</dt>

@@ -4,6 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Stripe from "stripe";
+import { DEFAULT_ASSUMPTIONS, UI_MAX_HORIZON_DAYS, assumptionError } from "../assumptions";
+import { evaluateLedger } from "../scenarios";
+import { SAMPLE_LEDGER_STATE } from "../types";
 import { TestIdentity } from "../billing/identity";
 import { AccountSession, maxOfflineMs, matrix, type Access } from "../billing/access";
 import { TestSubscriptions, type Receipt } from "../billing/receipts";
@@ -14,6 +17,33 @@ const example: Receipt = {
   account: "a", provider: "stripe", purchase: "purchase1",
   interval: "month", status: "active", until: 3 * maxOfflineMs,
 };
+
+test("the full Free horizon and calculation survive a downgrade", async () => {
+  assert.equal(UI_MAX_HORIZON_DAYS, 730);
+  const assumptions = { ...DEFAULT_ASSUMPTIONS, horizonDays: 730 };
+  for (let days = 1; days <= 730; days++) {
+    assert.equal(assumptionError({ ...assumptions, horizonDays: days }), null);
+  }
+  assert.ok(assumptionError({ ...assumptions, horizonDays: 731 }));
+  const session = new AccountSession(() => 0);
+  const current = () => {
+    assert.ok(session.can("forecast730"));
+    assert.ok(!matrix.plus.includes("forecast730"));
+    const result = evaluateLedger(SAMPLE_LEDGER_STATE, "2026-11-01", assumptions);
+    assert.ok(result.status === "ok");
+    assert.equal(result.outcome.horizonDays, 730);
+    return result;
+  };
+  const guest = current();
+  session.signIn("a");
+  const active = { ...example, checked: 100, serverTime: 100, revision: 1 };
+  await session.restore(async () => active);
+  assert.ok(session.can("saveComparison"));
+  assert.deepEqual(current(), guest);
+  await session.restore(async () => ({ ...active, status: "expired", revision: 2 }));
+  assert.ok(!session.can("saveComparison"));
+  assert.deepEqual(current(), guest);
+});
 
 test("guest, sign-in, offline expiry, switch, sign-out and replay", async () => {
   let clock = 0;
@@ -139,16 +169,26 @@ test("verified current Stripe invoice and charge override delivery order", async
   const sub = {
     livemode: false, id: "sub_1", customer: "c", status: "active",
     metadata: {plan:"ledger_plus_v1"}, cancel_at_period_end: true,
-    items: {data: [{quantity:1, current_period_end:10, price: {
+    items: {data: [{id:"si_1", quantity:1, current_period_end:10, price: {
       currency:"usd", unit_amount:499, recurring:{interval:"month",interval_count:1},
     }}]},
-    latest_invoice: { customer:"c", status:"paid", amount_paid:499, payments:{
-      data:[{status:"paid",payment:{payment_intent:"pi_1"}}],
-    }},
+    latest_invoice: { id:"in_1", livemode:false, customer:"c", status:"paid", currency:"usd",
+      amount_paid:499, amount_due:499, amount_remaining:0, subtotal:499, total:499,
+      starting_balance:0, ending_balance:0, billing_reason:"subscription_cycle",
+      total_taxes:[] as number[],total_discount_amounts:[] as number[],
+      lines:{has_more:false,data:[{currency:"usd",amount:499,quantity:1,parent:{
+        type:"subscription_item_details",subscription_item_details:{
+          subscription:"sub_1",subscription_item:"si_1",proration:false,
+        },
+      }}]},
+      payments:{data:[{status:"paid",livemode:false,currency:"usd",invoice:"in_1",
+        amount_paid:499,payment:{payment_intent:"pi_1"}}]},
+    },
   };
   const intent = {
-    customer:"c", status:"succeeded", livemode:false,
-    latest_charge: {amount:499, currency:"usd", paid:true, customer:"c", amount_refunded:0},
+    id:"pi_1",customer:"c", status:"succeeded", livemode:false, currency:"usd",amount_received:499,
+    latest_charge: {amount:499, currency:"usd", paid:true, customer:"c", amount_refunded:0,
+      payment_intent:"pi_1",disputed:false,livemode:false},
   };
   const provider = new StripeTest("sk_test_fixture", Stripe.createFetchHttpClient(async url =>
     Response.json(String(url).includes("payment_intents") ? intent : sub)));
@@ -156,6 +196,24 @@ test("verified current Stripe invoice and charge override delivery order", async
   assert.equal((await verify()).status, "canceling");
   assert.equal((await verify()).until, 10_000);
   await assert.rejects(provider.verify("a", "other", "sub_1"));
+  const invoice = sub.latest_invoice;
+  invoice.total_discount_amounts=[10]; invoice.total_taxes=[10];
+  assert.equal((await verify()).status,"failed");
+  invoice.total_discount_amounts=[]; invoice.total_taxes=[];
+  const details = invoice.lines.data[0].parent.subscription_item_details;
+  details.proration=true;
+  assert.equal((await verify()).status,"failed");
+  details.proration=false;
+  details.subscription="other";
+  assert.equal((await verify()).status,"failed");
+  details.subscription="sub_1";
+  invoice.payments.data[0].invoice="in_other";
+  assert.equal((await verify()).status,"failed");
+  invoice.payments.data[0].invoice="in_1";
+  intent.latest_charge.disputed=true;
+  assert.equal((await verify()).status,"failed");
+  intent.latest_charge.disputed=false;
+  assert.equal((await verify()).status,"canceling");
   intent.latest_charge.amount_refunded = 499;
   assert.equal((await verify()).status, "refunded");
   sub.status = "past_due";

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { vaultJson } from "@/lib/vault-response";
 import {
   getVaultRecord,
   hashAuthToken,
@@ -23,11 +23,11 @@ export const runtime = "nodejs";
 function unauthorized() {
   // Deliberately identical for "missing vault" and "wrong passphrase" so an
   // unauthenticated caller cannot enumerate vault identifiers.
-  return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
+  return vaultJson({ error: "UNAUTHORIZED" }, { status: 401 });
 }
 
 function unavailable() {
-  return NextResponse.json({ error: "STORAGE_UNAVAILABLE" }, { status: 503 });
+  return vaultJson({ error: "STORAGE_UNAVAILABLE" }, { status: 503 });
 }
 
 export async function GET(
@@ -36,12 +36,12 @@ export async function GET(
 ) {
   const { vault_id: vaultId } = await params;
   if (!isValidVaultId(vaultId)) {
-    return NextResponse.json({ error: "INVALID_VAULT_ID" }, { status: 400 });
+    return vaultJson({ error: "INVALID_VAULT_ID" }, { status: 400 });
   }
   const token = bearerToken(req);
   if (!token) return unauthorized();
   if (authThrottled(vaultId)) {
-    return NextResponse.json({ error: "TOO_MANY_ATTEMPTS" }, { status: 429 });
+    return vaultJson({ error: "TOO_MANY_ATTEMPTS" }, { status: 429 });
   }
   if (!storageAvailable()) return unavailable();
 
@@ -52,7 +52,7 @@ export async function GET(
       return unauthorized();
     }
     clearAuthFailures(vaultId);
-    return NextResponse.json({
+    return vaultJson({
       vault_id: vault.vault_id,
       revision: vault.revision,
       ciphertext_b64: vault.ciphertext_b64,
@@ -62,7 +62,7 @@ export async function GET(
     });
   } catch {
     console.error("[vault] read failed");
-    return NextResponse.json({ error: "INTERNAL_ERROR" }, { status: 500 });
+    return vaultJson({ error: "INTERNAL_ERROR" }, { status: 500 });
   }
 }
 
@@ -72,12 +72,12 @@ export async function PUT(
 ) {
   const { vault_id: vaultId } = await params;
   if (!isValidVaultId(vaultId)) {
-    return NextResponse.json({ error: "INVALID_VAULT_ID" }, { status: 400 });
+    return vaultJson({ error: "INVALID_VAULT_ID" }, { status: 400 });
   }
   const token = bearerToken(req);
   if (!token) return unauthorized();
   if (authThrottled(vaultId)) {
-    return NextResponse.json({ error: "TOO_MANY_ATTEMPTS" }, { status: 429 });
+    return vaultJson({ error: "TOO_MANY_ATTEMPTS" }, { status: 429 });
   }
   if (!storageAvailable()) return unavailable();
 
@@ -85,19 +85,19 @@ export async function PUT(
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "MALFORMED_JSON" }, { status: 400 });
+    return vaultJson({ error: "MALFORMED_JSON" }, { status: 400 });
   }
   const { expected_revision, ciphertext_b64, nonce_b64, kdf_salt_b64 } = body ?? {};
 
   // Revision is mandatory: an update without it would allow a lost update.
   if (!isExpectedRevision(expected_revision)) {
-    return NextResponse.json({ error: "EXPECTED_REVISION_REQUIRED" }, { status: 400 });
+    return vaultJson({ error: "EXPECTED_REVISION_REQUIRED" }, { status: 400 });
   }
   if (!isCiphertext(ciphertext_b64) || !isNonce(nonce_b64)) {
-    return NextResponse.json({ error: "INVALID_VAULT_PAYLOAD" }, { status: 400 });
+    return vaultJson({ error: "INVALID_VAULT_PAYLOAD" }, { status: 400 });
   }
   if (kdf_salt_b64 !== undefined && !isSalt(kdf_salt_b64)) {
-    return NextResponse.json({ error: "INVALID_VAULT_PAYLOAD" }, { status: 400 });
+    return vaultJson({ error: "INVALID_VAULT_PAYLOAD" }, { status: 400 });
   }
 
   try {
@@ -109,7 +109,7 @@ export async function PUT(
     // Normal updates must not rotate the KDF salt: doing so changes the auth
     // token derived from the same passphrase and locks every other client out.
     if (kdf_salt_b64 !== undefined && !timingSafeEqualStrings(kdf_salt_b64, vault.kdf_salt_b64)) {
-      return NextResponse.json({ error: "SALT_ROTATION_NOT_ALLOWED" }, { status: 400 });
+      return vaultJson({ error: "SALT_ROTATION_NOT_ALLOWED" }, { status: 400 });
     }
 
     const outcome = await updateVaultRecordAtomic({
@@ -122,7 +122,7 @@ export async function PUT(
 
     if (outcome === "updated") {
       clearAuthFailures(vaultId);
-      return NextResponse.json({
+      return vaultJson({
         success: true,
         vault_id: vaultId,
         revision: expected_revision + 1,
@@ -130,7 +130,7 @@ export async function PUT(
     }
     if (outcome === "conflict") {
       const current = await getVaultRecord(vaultId);
-      return NextResponse.json(
+      return vaultJson(
         {
           error: "REVISION_CONFLICT",
           current_revision: current?.revision ?? null,
@@ -143,6 +143,6 @@ export async function PUT(
     return unauthorized();
   } catch {
     console.error("[vault] update failed");
-    return NextResponse.json({ error: "INTERNAL_ERROR" }, { status: 500 });
+    return vaultJson({ error: "INTERNAL_ERROR" }, { status: 500 });
   }
 }
