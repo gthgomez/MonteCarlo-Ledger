@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { vaultJson } from "@/lib/vault-response";
 import { getVaultRecord, storageAvailable } from "@/lib/turso";
 import { isValidVaultId } from "@/lib/vault-protocol";
 
@@ -18,17 +18,17 @@ export async function GET(
 ) {
   const { vault_id: vaultId } = await params;
   if (!isValidVaultId(vaultId)) {
-    return NextResponse.json({ error: "INVALID_VAULT_ID" }, { status: 400 });
+    return vaultJson({ error: "INVALID_VAULT_ID" }, { status: 400 });
   }
   if (!storageAvailable()) {
-    return NextResponse.json({ error: "STORAGE_UNAVAILABLE" }, { status: 503 });
+    return vaultJson({ error: "STORAGE_UNAVAILABLE" }, { status: 503 });
   }
   try {
     const vault = await getVaultRecord(vaultId);
     if (!vault) {
-      return NextResponse.json({ error: "VAULT_NOT_FOUND" }, { status: 404 });
+      return vaultJson({ error: "VAULT_NOT_FOUND" }, { status: 404 });
     }
-    return NextResponse.json({
+    return vaultJson({
       vault_id: vault.vault_id,
       kdf_salt_b64: vault.kdf_salt_b64,
       revision: vault.revision,
@@ -36,6 +36,6 @@ export async function GET(
     });
   } catch {
     console.error("[vault] metadata failed");
-    return NextResponse.json({ error: "INTERNAL_ERROR" }, { status: 500 });
+    return vaultJson({ error: "INTERNAL_ERROR" }, { status: 500 });
   }
 }

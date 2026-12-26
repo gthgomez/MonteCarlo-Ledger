@@ -27,6 +27,20 @@ export class TestIdentity {
     return active.account;
   }
 
+  // Re-check durable identity before a protected action, even when a different
+  // process removed the account after this worker issued its in-memory session.
+  async verifiedAccount(session: string) {
+    const account = this.account(session);
+    const { rows } = await this.db.execute({
+      sql: "SELECT 1 FROM identity WHERE account=? LIMIT 1", args: [account],
+    });
+    if (!rows.length || this.account(session) !== account) {
+      this.signOut(session);
+      throw Error("Sign in again");
+    }
+    return account;
+  }
+
   private async verified(proof: string) {
     const subject = await this.authenticate(proof);
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(subject)) throw Error("Invalid provider identity");

@@ -1,4 +1,6 @@
 import { LedgerState } from "./types";
+import { ASSUMPTIONS_LOCK_NAME, ASSUMPTIONS_STORAGE_KEY, assumptionError, encodeAssumptions, type Assumptions } from "./assumptions";
+import { BUDGET_TARGETS_KEY, parseBudgetTargets, type BudgetTargets } from "./budget-targets";
 import { verifyLedgerWrite } from "./ledger-write-receipt";
 import {
   PersistenceResult,
@@ -18,6 +20,15 @@ import {
   type SettingsReviewReason,
   type SettingsReviewResolution,
 } from "./settings-review";
+
+export const DEMO_MODE_KEY = "montecarlo_demo_mode_v1";
+
+export function isDemoLedger(storage: SyncStorage): boolean {
+  const marker = storage.getItem(DEMO_MODE_KEY);
+  if (marker === null) return false;
+  if (marker === "1") return true;
+  throw new Error("Sample status is uncertain. Keep a copy and check this ledger before replacing it.");
+}
 
 export const TRANSFER_STORAGE_KEY = "montecarlo_transfers_v1";
 export const LEDGER_STORAGE_KEY = "montecarlo_ledger_state_v2";
@@ -64,6 +75,15 @@ export interface LedgerChangeOptions {
    * one recoverable bundle. Imports/demo resets clear the previous guard.
    */
   settingsReview?: SettingsReviewChange;
+  /** Undefined preserves provenance for writers outside the workspace. */
+  demo?: boolean;
+  expectedDemo?: boolean;
+  /** A starter reserve or the complete forecast and budget in a local Web backup. */
+  replacementSettings?: {
+    expectedRaw: string | null;
+    values: Assumptions;
+    budget?: { expectedRaw: string | null; values: BudgetTargets };
+  };
 }
 
 type LockRequestCallback<T> = (lock: unknown) => T | Promise<T>;
@@ -114,7 +134,9 @@ export function applyLedgerBundle(
   syncRevision?: number,
   storage: SyncStorage | null = defaultSyncStorage(),
   ledgerKey: string = LEDGER_STORAGE_KEY,
-  settingsReview?: SettingsReviewChange
+  settingsReview?: SettingsReviewChange,
+  demo?: boolean,
+  replacementSettings?: LedgerChangeOptions["replacementSettings"],
 ): PersistenceResult {
   if (!storage) {
     return {
@@ -135,6 +157,15 @@ export function applyLedgerBundle(
       previous.push([SETTINGS_REVIEW_STORAGE_KEY, reviewPrevious]);
     }
     const previousLedger = storage.getItem(ledgerKey);
+    // A tab interrupted between the ledger and marker writes must never
+    // reopen private cash as a replaceable sample, or a sample as private.
+    const marker = demo === undefined ? null : storage.getItem(DEMO_MODE_KEY);
+    const changeMarker = demo !== undefined && marker !== (demo ? "1" : null);
+    if (changeMarker) {
+      previous.push([DEMO_MODE_KEY, marker]);
+      storage.setItem(DEMO_MODE_KEY, "switching");
+      if (storage.getItem(DEMO_MODE_KEY) !== "switching") throw new Error("Cannot verify sample status");
+    }
     if (vaultId) {
       previous.push([VAULT_ID_STORAGE_KEY, storage.getItem(VAULT_ID_STORAGE_KEY)]);
       if (syncRevision !== undefined) {
@@ -177,6 +208,27 @@ export function applyLedgerBundle(
       storage.removeItem(VAULT_ID_STORAGE_KEY);
       if (storage.getItem(VAULT_ID_STORAGE_KEY) !== null) throw new Error("Cannot disconnect the previous vault");
     }
+    if (replacementSettings) {
+      const prior = storage.getItem(ASSUMPTIONS_STORAGE_KEY);
+      if (prior !== replacementSettings.expectedRaw || assumptionError(replacementSettings.values)) {
+        throw new Error("Review changed forecast settings before replacing this plan");
+      }
+      const encoded = encodeAssumptions(replacementSettings.values);
+      previous.push([ASSUMPTIONS_STORAGE_KEY, prior]);
+      storage.setItem(ASSUMPTIONS_STORAGE_KEY, encoded);
+      if (storage.getItem(ASSUMPTIONS_STORAGE_KEY) !== encoded) throw new Error("Cannot verify reserve");
+      const budget = replacementSettings.budget;
+      if (budget) {
+        const previousTargets = storage.getItem(BUDGET_TARGETS_KEY);
+        const targets = JSON.stringify(budget.values);
+        if (previousTargets !== budget.expectedRaw || parseBudgetTargets(targets).warning) {
+          throw new Error("Review changed budget targets before replacing this plan");
+        }
+        previous.push([BUDGET_TARGETS_KEY, previousTargets]);
+        storage.setItem(BUDGET_TARGETS_KEY, targets);
+        if (storage.getItem(BUDGET_TARGETS_KEY) !== targets) throw new Error("Cannot verify budget targets");
+      }
+    }
     // Restore the old ledger first on rollback so its replacement cannot
     // consume the storage needed to recover the journal and vault metadata.
     previous.push([ledgerKey, previousLedger]);
@@ -195,11 +247,16 @@ export function applyLedgerBundle(
         }
       }
     }
-    if (settingsReview?.action === "clear") {
+    if (settingsReview?.action === "clear" || (settingsReview?.localFile && replacementSettings)) {
       reviewChanged = true;
       if (!clearSettingsReview(storage)) {
         throw new Error("the previous financial-settings review could not be cleared");
       }
+    }
+    if (changeMarker) {
+      if (demo) storage.setItem(DEMO_MODE_KEY, "1");
+      else storage.removeItem(DEMO_MODE_KEY);
+      if (isDemoLedger(storage) !== demo) throw new Error("Cannot verify sample status");
     }
     return { ok: true };
   } catch (err: unknown) {
@@ -208,6 +265,7 @@ export function applyLedgerBundle(
     // hold the attempted restore.
     for (const [key, value] of previous.reverse()) {
       if (reviewChanged && key === SETTINGS_REVIEW_STORAGE_KEY) continue;
+      if (key === DEMO_MODE_KEY && !restored) continue;
       if (!restore(storage, key, value)) restored = false;
     }
     if (reviewChanged) {
@@ -323,6 +381,13 @@ function saveIfStillCurrent(
   if (durable.raw !== options.expectedRaw) {
     return { ok: false, error: CHANGED };
   }
+  if (options.expectedDemo !== undefined && durable.raw !== null) {
+    try {
+      if (isDemoLedger(storage) !== options.expectedDemo) return { ok: false, error: CHANGED };
+    } catch {
+      return { ok: false, error: "Sample status could not be verified. Reload before making changes." };
+    }
+  }
   if (options.settingsReview) {
     const transfers = readDurableRaw(storage, TRANSFER_STORAGE_KEY);
     if (!transfers.ok || transfers.raw !== (options.expectedTransfers ?? null)) {
@@ -342,7 +407,9 @@ function saveIfStillCurrent(
     options.syncRevision,
     storage,
     ledgerKey,
-    options.settingsReview
+    options.settingsReview,
+    options.demo,
+    options.replacementSettings,
   );
 }
 
@@ -374,7 +441,7 @@ export async function saveLedgerChange(
   }
 
   if (!lockManager) {
-    if (options.requireLock) {
+    if (options.requireLock || options.replacementSettings) {
       return { ok: false, error: LOCK_UNAVAILABLE };
     }
     return saveIfStillCurrent(state, options, storage, ledgerKey);
@@ -386,10 +453,13 @@ export async function saveLedgerChange(
       { mode: "exclusive", signal: options.signal },
       () => {
         const save = () => saveIfStillCurrent(state, options, storage, ledgerKey);
-        if (ledgerKey === LEDGER_STORAGE_KEY && storage === defaultSyncStorage()) {
-          return verifyLedgerWrite(options.expectedRaw, JSON.stringify(state), CHANGED, save);
-        }
-        return save();
+        const commit = () => ledgerKey === LEDGER_STORAGE_KEY && storage === defaultSyncStorage()
+          ? verifyLedgerWrite(options.expectedRaw, JSON.stringify(state), CHANGED, save)
+          : save();
+        // Like recovery, always take ledger before settings to avoid deadlocks.
+        return options.replacementSettings
+          ? lockManager.request(ASSUMPTIONS_LOCK_NAME, { mode: "exclusive" }, commit)
+          : commit();
       }
     );
   } catch (err: unknown) {

@@ -20,10 +20,12 @@ export function PilotTimer({hasResult}: {hasResult:boolean}) {
           {elapsed === undefined ? <Button onClick={()=>setElapsed(Math.ceil(performance.now()/1000))}>Finish check-in</Button> :
             <p role="status">Time since opening the page, including pauses, was {elapsed} seconds.</p>}
           {hasResult && elapsed !== undefined && experiment && <div className="space-y-2">
-            <p>Research only. No charge or enrollment. Would you consider saving comparisons, comparing debt strategies and getting weekly reviews?</p>
-            <p>{experiment.label} You could cancel before the next renewal. Free planning and records stay available.</p>
+            <p>Research only. No charge or enrollment. Would you consider saving comparisons and checking what changed since last week?</p>
+            <p>{experiment.label} Example only. Starting January 15, 2027 would make the next charge
+              due {offer === "month" ? "February 15, 2027" : "January 15, 2028"}. Cancel in Manage subscription
+              before then to stop renewal. Free planning and records stay available.</p>
             {choice ? <p role="status">{choice}</p> : <>
-              <Button onClick={()=>setChoice("Interested in Plus. Your free plan is unchanged.")}>Interested</Button>
+              <Button variant="quiet" onClick={()=>setChoice("Interested in Plus. Your free plan is unchanged.")}>Interested</Button>
               <Button variant="quiet" onClick={()=>setChoice("Continuing free.")}>Stay free</Button>
             </>}
           </div>}

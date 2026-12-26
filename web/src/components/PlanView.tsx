@@ -28,6 +28,7 @@ import {
   evaluateMonthlySetAside,
   evaluatePurchase,
   planningMarginCents,
+  spendEstimateCents,
   type EvalResult,
   type ModelOutcome,
 } from "@/lib/scenarios";
@@ -72,6 +73,13 @@ interface ComparisonRow {
   requiresGuidance?: true;
 }
 
+function spendLabel(outcome: ModelOutcome): string {
+  const amount = spendEstimateCents(outcome);
+  return amount === null
+    ? outcome.incomeDependency ? "Wait for pay" : "Hold off"
+    : formatCautiousSpend(amount, outcome.reserveCents);
+}
+
 function comparisonRows(
   base: ModelOutcome,
   compared: ModelOutcome,
@@ -81,15 +89,15 @@ function comparisonRows(
   if (showGuidance) {
     rows.push({
       label: cautiousAmountHeading(base.quantileNum, base.quantileDen),
-      from: formatCautiousSpend(base.safeSpendCents, base.reserveCents),
-      to: formatCautiousSpend(compared.safeSpendCents, compared.reserveCents),
+      from: spendLabel(base),
+      to: spendLabel(compared),
       requiresGuidance: true,
     });
     const before = planningMarginCents(base);
     const after = planningMarginCents(compared);
     if (before !== base.safeSpendCents || after !== compared.safeSpendCents) {
       rows.push({
-        label: "Planning margin after reserve and sampling uncertainty",
+        label: "Planning margin after reserve, pay timing and sampling uncertainty",
         from: before === null ? "Unknown" : formatMoney(before),
         to: after === null ? "Unknown" : formatMoney(after),
         requiresGuidance: true,
@@ -214,11 +222,7 @@ interface KeptComparison {
 }
 
 function PlanBaseline({ base, showGuidance }: { base: ModelOutcome; showGuidance: boolean }) {
-  const cautious = showGuidance
-    ? base.safeSpendCents < 0
-      ? formatCautiousSpend(base.safeSpendCents, base.reserveCents)
-      : formatMoney(base.safeSpendCents)
-    : null;
+  const cautious = showGuidance && spendEstimateCents(base) !== null ? spendLabel(base) : null;
   return (
     <section
       aria-labelledby="plan-baseline-heading"
@@ -849,8 +853,10 @@ export function PlanView({
               }
               note={
                 showGuidance && purchase.status === "ok"
-                  ? purchase.outcome.safeSpendCents >= 0 && purchase.outcome.caution
-                    ? ""
+                  ? purchase.outcome.projectedLowCents < 0
+                    ? "The scheduled balance goes below zero after this purchase. The odds shown in this simulation are estimates."
+                    : purchase.outcome.safeSpendCents >= 0 && purchase.outcome.caution
+                    ? "In this simulation, the estimate depends on the dates and amounts entered. Check the warning before deciding."
                     : purchase.outcome.safeSpendCents >= 0
                     ? `In this simulation the ${cautiousAmountShortName(base.quantileNum, base.quantileDen)} stays at or above zero after the purchase. That is a model estimate, not a guarantee.`
                     : purchase.outcome.reserveCents > 0

@@ -34,6 +34,7 @@ class Prediction:
     median: int
     p90: int
     breach_ppm: int
+    sampling_floor: int | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ def predict(issue: date, opening: int, schedule: tuple[Entry, ...], horizon: int
         "simulated": Prediction(
             risk["minimum_balance_p10_cents"], risk["minimum_balance_p50_cents"],
             risk["minimum_balance_p90_cents"], model["guidance"]["reserve_breach_probability_ppm"],
+            model["guidance"]["sampling_lower_low_cents"],
         ),
     }
 
@@ -157,9 +159,12 @@ def historical_report(study: dict):
         if cutoff >= origin or len(snapshot["schedule"]) > 500:
             raise ValueError("Invalid snapshot date or size")
         schedule = tuple(
-            Entry(date.fromisoformat(row["day"]), cents(row["cents"]), cutoff)
+            Entry(date.fromisoformat(row["day"]), cents(row["cents"]),
+                  date.fromisoformat(row.get("known_on", snapshot["known_on"])))
             for row in snapshot["schedule"]
         )
+        if any(row.known_on > cutoff for row in schedule):
+            raise ValueError("Schedule learned after snapshot cutoff")
         if any(not origin <= row.day < origin + timedelta(days=horizon) for row in schedule):
             raise ValueError("Scheduled date outside holdout window")
         issued[origin] = predict(origin, cents(snapshot["opening_cents"]), schedule, horizon)

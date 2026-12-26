@@ -25,7 +25,7 @@ import type { TimelineRow } from "@/contract/engine";
 import { cautiousAmountHeading } from "@/lib/assumptions";
 import { formatDateLabel } from "@/lib/dates";
 import { createStarterLedger, parseDollarsToCents } from "@/lib/ledger-edits";
-import { formatMoney } from "@/lib/money-format";
+import { formatDollarsInput, formatMoney } from "@/lib/money-format";
 import { type Insight, type PlanSlice, type PositionCopy } from "@/lib/present";
 import { type Section } from "@/lib/sections";
 import { type PersistenceResult } from "@/lib/sync-state";
@@ -38,6 +38,9 @@ import { Button, Explain, fieldClass, Notice, StatusChip } from "./ui";
 export interface HomeForecast {
   copy: PositionCopy;
   warning: string | null;
+  payDependent: boolean;
+  timingLimitCents?: number;
+  diagnosticCents: number | null;
   planningMargin: number | null;
   nextPayday: { date: string; name: string; amount_cents: number } | null;
   startingBalanceCents: number;
@@ -68,7 +71,8 @@ interface HomeViewProps {
   onRecordPurchase?: () => void;
   /** Another ledger edit is pending; onboarding and navigation wait for it. */
   saving?: boolean;
-  createOwn: (validated: LedgerState) => Promise<PersistenceResult>;
+  initialReserveCents: number;
+  createOwn: (validated: LedgerState, reserveCents: number) => Promise<PersistenceResult>;
 }
 
 function insightIcon(insight: Insight) {
@@ -104,6 +108,9 @@ function ForecastBody({
   const {
     copy,
     warning,
+    payDependent,
+    timingLimitCents,
+    diagnosticCents,
     planningMargin,
     nextPayday,
     startingBalanceCents,
@@ -123,6 +130,11 @@ function ForecastBody({
     runs,
   } = forecast;
   const previewDays = Math.min(30, horizonDays);
+  // The forecast records the first strict minimum, including opening cash.
+  // Use the full timeline, even when the triggering payment is outside the preview.
+  const lowEvent = plannedLowCents < startingBalanceCents
+    ? rows.find(row => row.date === plannedLowDate && row.balance_after_cents === plannedLowCents)
+    : undefined;
   const hasGap = safeSpendCents !== null && safeSpendCents < 0;
   const exactShortfall = plannedLowCents < 0;
   const hasReserve = reserveCents > 0;
@@ -153,7 +165,7 @@ function ForecastBody({
       {assumptionsChanged && (
         <Notice tone="warning">These estimates use your saved forecast settings.</Notice>
       )}
-      {!isDefaultRank && (
+      {!isDefaultRank && safeSpendCents !== null && (
         <Notice tone="warning" title="This is not the cautious P10 amount">
           You selected rank {quantileNum}/{quantileDen}. It is not the conservative 1/10 amount: about{" "}
           {Math.round((quantileNum / quantileDen) * 100)}% of modeled low points are at or below it. Spending it
@@ -161,7 +173,7 @@ function ForecastBody({
         </Notice>
       )}
       <div className="home-dashboard">
-      {/* Primary Left Column: Hero -> Projected Cash Flow Chart -> 3 Metric Cards */}
+      {/* Cash and reserve stay visible ahead of the full chart. */}
       <div className="home-main-stack">
         {safeSpendCents !== null ? (
           <section className={`mg-glass-signature home-hero ${hasGap ? "home-hero-risk" : ""}`}>
@@ -170,12 +182,18 @@ function ForecastBody({
                 <img src="/assets/hero-wave.svg" alt="" className="mg-hero-wave" />
               </div>
             )}
+            {timingLimitCents !== undefined && (
+              <div className="mb-3 border-b border-line pb-2">
+                <h2 className="home-card-heading">Before pay clears</h2>
+                <div className="home-hero-value">{formatMoney(timingLimitCents)}</div>
+                <div className="text-sm text-muted">The estimate below assumes pay arrives on time.</div>
+              </div>
+            )}
             <h2 className="home-card-heading">
               <Layers size={24} className={hasGap ? "text-warning shrink-0" : "text-mg-cyan-bright shrink-0"} aria-hidden="true" />
               <span>{spendLabel}</span>
             </h2>
-            {/* Keep the amount <p> directly inside this section so E2E heading.locator("..").locator("p").first() resolves cleanly */}
-            <p className="home-hero-value">{formatMoney(Math.abs(safeSpendCents))}</p>
+            <p className={timingLimitCents === undefined ? "home-hero-value" : "text-lg font-semibold tabular-nums"}>{formatMoney(Math.abs(safeSpendCents))}</p>
             <p className="home-hero-detail">{spendDetail}</p>
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
               {hasGap ? (
@@ -221,14 +239,27 @@ function ForecastBody({
         ) : (
           <section className="mg-glass home-hero home-hero-unavailable">
             <h2 className="home-card-heading">
-              <Layers size={22} className="text-accent shrink-0" aria-hidden="true" />
-              <span>Not enough information to suggest spending</span>
+              <AlertTriangle size={22} className="text-warning shrink-0" aria-hidden="true" />
+              <span>{guidanceIssue ? "Not enough information to suggest spending"
+                : payDependent ? "Wait for pay"
+                : "Hold off on extra spending"}</span>
             </h2>
-            <p className="home-hero-detail mt-2">{guidanceIssue}</p>
+            <p className="home-hero-detail mt-2 break-words" role="status">{guidanceIssue ?? warning}</p>
+            {exactShortfall && <StatusChip tone="danger">Exact schedule shortfall</StatusChip>}
+            {diagnosticCents !== null && (
+              <p className="mt-2 text-xs text-muted">
+                The model alone gives {formatMoney(diagnosticCents)}. This amount is unreliable for spending.
+              </p>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("bills")}>
                 Review bills
               </Button>
+              {warning && (
+                <Button type="button" variant="quiet" disabled={saving} onClick={() => onNavigate("plan")}>
+                  {usingDemo ? "Explore a what-if" : "Check a purchase"}
+                </Button>
+              )}
               {!usingDemo && onRecordPurchase && (
                 <Button type="button" disabled={saving} onClick={onRecordPurchase}>
                   <Plus size={15} aria-hidden="true" /> Record a purchase
@@ -237,27 +268,6 @@ function ForecastBody({
             </div>
           </section>
         )}
-
-        <section className="mg-glass p-4 sm:px-6 sm:py-3.5">
-          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="home-card-heading">
-              <TrendingUp size={19} className="text-mg-cyan-bright shrink-0" aria-hidden="true" />
-              Projected cash flow (next {horizonDays} days)
-            </h2>
-            {nextPayday && (
-              <span className="text-xs text-muted">
-                Next payday: {formatDateLabel(nextPayday.date)} · {formatMoney(nextPayday.amount_cents)}
-              </span>
-            )}
-          </div>
-          <TimelineChart
-            asOf={asOf}
-            startingBalanceCents={startingBalanceCents}
-            events={rows}
-            horizonDays={horizonDays}
-            compact
-          />
-        </section>
 
         <div className="home-metrics-grid">
           <section className="mg-glass home-metric-card">
@@ -285,10 +295,34 @@ function ForecastBody({
             </h2>
             <p className="home-metric-value">{formatMoney(plannedLowCents)}</p>
             <p className="home-metric-detail">
-              On {formatDateLabel(plannedLowDate)}, inside the {horizonDays}-day plan.
+              On {formatDateLabel(plannedLowDate)}, inside the {horizonDays}-day plan.{" "}
+              {lowEvent
+                ? <>After <strong className="break-words">{lowEvent.name}</strong> ({formatMoney(lowEvent.amount_cents)}).</>
+                : "Opening cash is the low point."}
             </p>
           </section>
         </div>
+
+        <section className="mg-glass p-4 sm:px-6 sm:py-3.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="home-card-heading">
+              <TrendingUp size={19} className="text-mg-cyan-bright shrink-0" aria-hidden="true" />
+              Projected cash flow (next {horizonDays} days)
+            </h2>
+            {nextPayday && (
+              <span className="text-xs text-muted">
+                Next payday: {formatDateLabel(nextPayday.date)} · {formatMoney(nextPayday.amount_cents)}
+              </span>
+            )}
+          </div>
+          <TimelineChart
+            asOf={asOf}
+            startingBalanceCents={startingBalanceCents}
+            events={rows}
+            horizonDays={horizonDays}
+            compact
+          />
+        </section>
       </div>
 
       {/* Right Column: Attention -> How This Works -> Next 30 Days */}
@@ -490,6 +524,7 @@ export function HomeView({
   onRecordPurchase,
   saving = false,
   createOwn,
+  initialReserveCents,
 }: HomeViewProps) {
   const [open, setOpen] = useState(openStarter);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -497,6 +532,7 @@ export function HomeView({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [balanceInvalid, setBalanceInvalid] = useState(false);
+  const [reserveInput, setReserveInput] = useState<string | null>(null);
   const [balance, setBalance] = useState("");
   const [incomeName, setIncomeName] = useState("");
   const [incomeAmount, setIncomeAmount] = useState("");
@@ -550,6 +586,11 @@ export function HomeView({
       }
       bill = { name: billName, amountCents, dueDay: day };
     }
+    const reserveCents = reserveInput === null ? initialReserveCents : parseDollarsToCents(reserveInput);
+    if (reserveCents === null || reserveCents < 0) {
+      setError("Enter a reserve in dollars and cents. Use 0 to skip it.");
+      return;
+    }
     const starter = createStarterLedger({ asOf: submittedAsOf, balanceCents, income, bill });
     if (!starter.ok) {
       setError(starter.error);
@@ -558,7 +599,7 @@ export function HomeView({
     if (balanceCents !== 0 || bill) setPinnedOpeningAsOf(submittedAsOf);
     if (income && paydayInput === null) setPinnedPayday(submittedPayday);
     setSubmitting(true);
-    const created = await createOwn(starter.state);
+    const created = await createOwn(starter.state, reserveCents);
     setSubmitting(false);
     if (!created.ok) {
       setError(created.error);
@@ -592,7 +633,7 @@ export function HomeView({
           <fieldset disabled={saving || submitting} className="m-0 min-w-0 space-y-4 border-0 p-0">
             <h2 className="text-lg font-semibold">Your numbers</h2>
             <p className="text-sm text-muted">
-              Start with the cash available for bills. A paycheck and bill help build your first forecast; you can add them later.
+              This starts an empty plan in this browser. No sample entries carry over. If the next check is uncertain, leave the name and amount blank. You can add pay and bills later.
             </p>
             <h3 className="border-t border-line pt-3 text-sm font-semibold">1. Available money</h3>
             <label className="block text-sm font-medium">
@@ -651,6 +692,7 @@ export function HomeView({
                   value={frequency}
                   onChange={(e) => setFrequency(e.target.value as IncomeItem["frequency"])}
                 >
+                  <option>One-time</option>
                   <option>Weekly</option>
                   <option>Bi-weekly</option>
                   <option>Monthly</option>
@@ -701,6 +743,19 @@ export function HomeView({
                 />
               </label>
             </div>
+            <h3 className="border-t border-line pt-3 text-sm font-semibold">4. Reserve</h3>
+            <label className="block text-sm font-medium">
+              Cash to keep in reserve ($)
+              <input
+                className={`${fieldClass} mt-1`}
+                inputMode="decimal"
+                value={reserveInput ?? formatDollarsInput(initialReserveCents)}
+                onChange={(event) => setReserveInput(event.target.value)}
+              />
+            </label>
+            <p className="text-sm text-muted">
+              This stays in your account. Use 0 to skip. Other forecast settings and budget targets stay as set in this browser.
+            </p>
             {error && !balanceInvalid && (
               <p className="text-sm text-danger" role="alert">
                 {error}

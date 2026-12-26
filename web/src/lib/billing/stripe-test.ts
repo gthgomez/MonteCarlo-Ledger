@@ -74,13 +74,35 @@ export class StripeTest {
     if (!invoice || typeof invoice === "string" || invoice.status !== "paid"
         || invoice.customer !== customer || invoice.amount_paid !== price.unit_amount
         || !invoice.payments || invoice.payments.has_more || invoice.payments.data.length !== 1) return receipt;
+    // Exact totals alone cannot distinguish tax plus a discount, a credit,
+    // or a prorated change from a regular full-price period. Hold every
+    // unsupported shape for reconciliation, including incomplete expansions.
+    const line = invoice.lines?.data[0];
+    const details = line?.parent?.subscription_item_details;
+    if (invoice.livemode !== false || !invoice.id || invoice.currency !== "usd" ||
+        !["subscription_create","subscription_cycle"].includes(invoice.billing_reason ?? "") ||
+        invoice.amount_due !== price.unit_amount || invoice.subtotal !== price.unit_amount ||
+        invoice.total !== price.unit_amount || invoice.amount_remaining !== 0 ||
+        invoice.starting_balance !== 0 || invoice.ending_balance !== 0 ||
+        invoice.total_discount_amounts === undefined || invoice.total_discount_amounts?.length ||
+        invoice.total_taxes === undefined || invoice.total_taxes?.length ||
+        !line || invoice.lines.has_more !== false || invoice.lines.data.length !== 1 ||
+        line.amount !== price.unit_amount || line.currency !== "usd" || line.quantity !== 1 ||
+        line.parent?.type !== "subscription_item_details" || !details ||
+        details.subscription !== sub.id || !item.id || details.subscription_item !== item.id ||
+        details.proration !== false || line.taxes?.length || line.discount_amounts?.length) return receipt;
     const payment = invoice.payments.data[0];
+    if (payment.livemode !== false || payment.currency !== "usd" || payment.invoice !== invoice.id ||
+        payment.amount_paid !== price.unit_amount) return receipt;
     const intentId = payment.payment.payment_intent;
     if (payment.status !== "paid" || typeof intentId !== "string") return receipt;
     const intent = await this.sdk.paymentIntents.retrieve(intentId, { expand: ["latest_charge"] });
     const charge = intent.latest_charge;
-    if (intent.livemode !== false || intent.customer !== customer || intent.status !== "succeeded"
-        || !charge || typeof charge === "string" || charge.disputed || !charge.paid
+    if (intent.livemode !== false || intent.id !== intentId || intent.customer !== customer || intent.status !== "succeeded"
+        || intent.currency !== "usd" || intent.amount_received !== price.unit_amount
+        || !charge || typeof charge === "string" || charge.livemode !== false || charge.disputed !== false ||
+        !charge.paid || charge.payment_intent !== intentId || !Number.isSafeInteger(charge.amount_refunded) ||
+        charge.amount_refunded < 0
         || charge.customer !== customer || charge.currency !== "usd" || charge.amount !== price.unit_amount) return receipt;
     if (charge.amount_refunded > 0) return { ...receipt, status: "refunded" };
     return { ...receipt, status: sub.cancel_at_period_end || sub.cancel_at ? "canceling" : "active" };

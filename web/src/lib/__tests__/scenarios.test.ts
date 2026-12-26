@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import test from "node:test";
 
 import { runScenario } from "../../contract/engine";
 import { DEFAULT_ASSUMPTIONS } from "../assumptions";
+import { addDaysIso } from "../dates";
 import { buildScenarioFromLedger } from "../scenario-builder";
 import {
   evaluateBillAmount,
@@ -13,6 +16,7 @@ import {
   evaluatePurchase,
   samplingFloor,
   planningMarginCents,
+  spendEstimateCents,
 } from "../scenarios";
 import { spendingCaution } from "../present";
 import { LedgerState, SAMPLE_LEDGER_STATE } from "../types";
@@ -257,6 +261,9 @@ test("an unpaid linked slot from before the forecast month carries its shortfall
   assert.equal(short.outcome.projectedLowCents, 25_000);
   assert.equal(short.outcome.endingBalanceCents, 35_000);
   assert.equal(short.outcome.safeSpendCents, 25_000);
+  assert.equal(short.outcome.incomeDependency?.obligationDate, "2026-11-16");
+  assert.equal(short.outcome.incomeDependency?.obligationName, "Card bill");
+  assert.equal(short.outcome.incomeDependency?.gapCents, 5_000);
 
   const full = evaluateLedger(ledger, AS_OF, { ...assumptions, horizonDays: 20 });
   assert.equal(full.status, "ok");
@@ -683,7 +690,11 @@ test("MC-F10: all 100 seeds retain Alpha results after renaming, with no positiv
     const original = run("Alpha");
     assert.equal(original.projectedLowCents, 5_350);
     assert.equal(original.caution, "sampling");
-    assert.deepEqual(run("Zulu Z"), original);
+    const renamed = run("Zulu Z");
+    assert.deepEqual(renamed, original);
+    assert.equal(spendEstimateCents(original), spendEstimateCents(renamed));
+    assert.ok((spendEstimateCents(renamed) ?? 0) <= 0);
+    assert.match(spendingCaution(renamed)!, /Hold off on extra spending/);
     samples.push(original.safeSpendCents);
   }
   assert.deepEqual([Math.min(...samples), Math.max(...samples), samples[42]], [-282, 212, -29]);
@@ -881,4 +892,195 @@ test("a modeled gap does not replace the independent scheduled reserve gap", () 
     assert.equal(result.outcome.safeSpendCents, 14_000 - reserve);
     assert.ok(spendingCaution(result.outcome)?.includes(text));
   }
+});
+
+const week = {
+  ...DEFAULT_ASSUMPTIONS, horizonDays: 7, reserveCents: 5_000,
+  incomeVariationMin: -10, incomeVariationMax: 10, expenseVariationMin: -10,
+  expenseVariationMax: 10, surpriseProbabilityPpm: 0,
+};
+
+test("a confident simulation cannot promise pay before the bill", () => {
+  const state = emptyLedger(10_000);
+  state.incomes = [{ id: 1, name: "Wages", amount_cents: 30_000, frequency: "One-time",
+    last_payday: AS_OF, next_payday: "2026-11-11" }];
+  state.payments = [{ id: 2, name: "Car", amount_cents: 25_000, recurrence: "One-time",
+    due_date: "2026-11-12" }];
+  const prior = structuredClone(state);
+  const plan = evaluateLedger(state, AS_OF, week);
+  const delayed = evaluateIncomeDelay(state, AS_OF, week, 3);
+  assert.equal(plan.status, "ok");
+  assert.equal(delayed.status, "ok");
+  assert.equal(plan.outcome.projectedLowCents, 10_000);
+  assert.equal(plan.outcome.belowReservePpm, 0);
+  assert.equal(plan.outcome.caution, "income");
+  assert.equal(delayed.outcome.projectedLowCents, -15_000);
+  assert.equal(delayed.outcome.endingBalanceCents, plan.outcome.endingBalanceCents);
+  assert.equal(delayed.outcome.caution, "schedule");
+  assert.equal(plan.outcome.incomeDependency?.balanceCents, delayed.outcome.projectedLowCents);
+  assert.equal(spendEstimateCents(plan.outcome), null);
+  assert.equal(planningMarginCents(plan.outcome), null);
+  const warning = spendingCaution(plan.outcome)!;
+  for (const detail of ["Wages", "Nov 11, 2026", "Car", "Nov 12, 2026", "-$150.00", "$200.00"]) {
+    assert.ok(warning.includes(detail), warning);
+  }
+  assert.deepEqual(state, prior);
+  // A recorded, identical deposit remains in cash; moving both would raise a spurious alarm.
+  state.transactions.push({ id: "posted", date: "2026-11-11", type: "Income",
+    amount_cents: 30_000, description: "Wages" });
+  state.current_balance_cents += 30_000;
+  const posted = evaluateLedger(state, AS_OF, week);
+  assert.equal(posted.status, "ok");
+  assert.equal(posted.outcome.incomeDependency, undefined);
+  // A partial receipt is already counted. Only the unpaid balance moves.
+  state.transactions[1].amount_cents = 12_000;
+  state.current_balance_cents -= 18_000;
+  state.incomes[0].amount_cents = 18_000;
+  const split = evaluateLedger(state, AS_OF, week);
+  assert.equal(split.status, "ok");
+  assert.equal(split.outcome.incomeDependency?.balanceCents, -3_000);
+  assert.equal(split.outcome.incomeDependency?.gapCents, 8_000);
+});
+
+test("later scheduled gaps cannot mask an earlier pay dependency, including on the same day", () => {
+  const state = emptyLedger(10_000);
+  state.incomes = [{ id: 1, name: "Wages", amount_cents: 30_000, frequency: "One-time",
+    last_payday: AS_OF, next_payday: "2026-11-11" }];
+  state.payments = [
+    { id: 1, name: "Car", amount_cents: 25_000, recurrence: "One-time", due_date: "2026-11-12" },
+    { id: 2, name: "Phone", amount_cents: 10_001, recurrence: "One-time", due_date: "2026-12-14" },
+  ];
+  const settings = { ...week, horizonDays: 90 };
+  const plan = evaluateLedger(state, AS_OF, settings);
+  assert.equal(plan.status, "ok");
+  assert.equal(plan.outcome.caution, "schedule");
+  assert.equal(plan.outcome.projectedLowCents, 4_999);
+  assert.equal(plan.outcome.incomeDependency?.obligationName, "Car");
+  assert.equal(plan.outcome.incomeDependency?.gapCents, 20_000);
+  assert.equal(spendEstimateCents(plan.outcome), null);
+  const warning = spendingCaution(plan.outcome)!;
+  for (const detail of ["Car", "Nov 12, 2026", "-$150.00", "$200.00", "Dec 14, 2026", "$0.01"]) {
+    assert.ok(warning.includes(detail), warning);
+  }
+  // Both debits are now on one day. Phone is first in canonical order.
+  state.payments[1].due_date = "2026-11-12";
+  const tied = evaluateLedger(state, AS_OF, settings);
+  assert.equal(tied.status, "ok");
+  assert.equal(tied.outcome.incomeDependency?.obligationName, "Phone");
+  assert.equal(tied.outcome.incomeDependency?.gapCents, 5_001);
+  // The very first debit already breaches without any change to pay.
+  state.payments[1].due_date = AS_OF;
+  const earlier = evaluateLedger(state, AS_OF, settings);
+  assert.equal(earlier.status, "ok");
+  assert.equal(earlier.outcome.caution, "schedule");
+  assert.equal(earlier.outcome.incomeDependency, undefined);
+});
+
+test("frozen weekly timing contrasts agree with the web action for every realization", () => {
+  type Snapshot = {
+    issue: string; opening_cents: number;
+    schedule: [number, number, string, LedgerState["incomes"][number]["frequency"]?][];
+  };
+  const file = resolve(existsSync("testdata") ? "." : "..", "testdata/timing/weekly.json");
+  const study: { snapshots: Record<string, Snapshot>; outcomes: Record<string, Record<string, number[][]>> } =
+    JSON.parse(readFileSync(file, "utf8"));
+  // Predetermine cash after the first affected bill independently from the engine.
+  const expected: Record<string, [string, number]> = {
+    weekend: ["Rent", -1_900], "same-day": ["Car", -7_000],
+    "split-pay": ["Insurance", -7_000], "two-jobs": ["Tuition", -4_000],
+    "joint-delay": ["Mortgage", -4_000],
+  };
+  let breaches = 0, missed = 0, extra = 0, withheld = 0;
+  for (const [key, snapshot] of Object.entries(study.snapshots)) {
+    const state = emptyLedger(snapshot.opening_cents);
+    snapshot.schedule.forEach(([day, cents, name, frequency], id) => {
+      const date = addDaysIso(snapshot.issue, day);
+      if (frequency) state.incomes.push({ id, name, amount_cents: cents, frequency,
+        last_payday: addDaysIso(date, -28), next_payday: date });
+      else state.payments.push({ id, name, amount_cents: -cents, recurrence: "One-time", due_date: date });
+    });
+    const plan = evaluateLedger(state, snapshot.issue, week);
+    assert.equal(plan.status, "ok");
+    const { outcome } = plan;
+    const dependency = outcome.incomeDependency;
+    if (expected[key]) {
+      assert.ok(dependency, key);
+      assert.deepEqual([dependency.obligationName, dependency.balanceCents], expected[key]);
+      assert.equal(dependency.gapCents, week.reserveCents - dependency.balanceCents);
+      assert.equal(spendEstimateCents(outcome), null);
+      assert.equal(planningMarginCents(outcome), null);
+      if (key === "joint-delay") assert.equal(dependency.deposits.length, 2);
+      if (key === "two-jobs") assert.deepEqual(dependency.deposits.map(d => d.name), ["Freelance"]);
+    } else assert.equal(dependency, undefined, key);
+    if (key === "funded") {
+      // $505 - $325 - $58 - $50 reserve = $72 before pay. Keeping the
+      // full modeled point estimate for diagnostics must not fund an $80 goal.
+      assert.equal(outcome.caution, null);
+      assert.ok(outcome.safeSpendCents > 8_000);
+      assert.equal(planningMarginCents(outcome), 7_200);
+      assert.match(spendingCaution(outcome)!, /Use \$72\.00 as your limit/);
+      const purchase = evaluatePurchase(state, snapshot.issue, week, 8_000, snapshot.issue);
+      assert.equal(purchase.status, "ok");
+      assert.equal(purchase.outcome.incomeDependency?.gapCents, 800);
+      assert.equal(spendEstimateCents(purchase.outcome), null);
+    }
+
+    const alert = !!dependency || outcome.projectedLowCents < week.reserveCents ||
+      outcome.samplingFloorCents! < week.reserveCents;
+    for (const postings of Object.values(study.outcomes[key])) {
+      let low = snapshot.opening_cents, balance = low;
+      for (const [, amount] of postings) low = Math.min(low, balance += amount);
+      if (low < week.reserveCents) {
+        breaches++;
+        if (!alert) missed++;
+        assert.ok((spendEstimateCents(outcome) ?? 0) <= 0);
+      } else if (alert) extra++;
+      if (spendEstimateCents(outcome) === null) withheld++;
+    }
+  }
+  assert.deepEqual({ breaches, missed, extra, withheld }, { breaches: 8, missed: 0, extra: 8, withheld: 13 });
+});
+
+test("same-day purchase depends on Friday posting, with a separate late stress beyond week one", () => {
+  const state = emptyLedger(45_000);
+  state.incomes = [{ id: 1, name: "Pay", amount_cents: 25_000, frequency: "One-time",
+    last_payday: AS_OF, next_payday: "2026-11-13" }];
+  state.payments = [{ id: 2, name: "Bill", amount_cents: 32_000, recurrence: "One-time",
+    due_date: "2026-11-11" }];
+  const settings = { ...week, reserveCents: 10_000, horizonDays: 30, expenseVariationMin: 0,
+    expenseVariationMax: 0, incomeVariationMin: 0, incomeVariationMax: 0 };
+  const base = evaluateLedger(state, AS_OF, settings);
+  assert.equal(base.status, "ok");
+  assert.equal(base.outcome.incomeDependency, undefined);
+  assert.equal(spendEstimateCents(base.outcome), 3_000);
+  for (const friday of ["2026-11-13", "2026-11-27"]) {
+    state.incomes[0].next_payday = friday;
+    const purchase = evaluatePurchase(state, AS_OF, settings, 8_000, friday);
+    assert.equal(purchase.status, "ok");
+    assert.equal(purchase.outcome.projectedLowCents, 13_000);
+    assert.equal(purchase.outcome.incomeDependency?.balanceCents, 5_000);
+    assert.equal(purchase.outcome.incomeDependency?.obligationDate, friday);
+    assert.equal(spendEstimateCents(purchase.outcome), null);
+  }
+});
+
+test("one linked minimum versus two independent obligations at the exact reserve boundary", () => {
+  const state = emptyLedger(50_000);
+  state.payments = [{ id: "bill", name: "Card", amount_cents: 30_000, recurrence: "Monthly", due_day: 12 }];
+  state.liabilities = [{ id: "debt", name: "Minimum", balance_cents: 90_000, apr_basis_points: 0,
+    min_payment_cents: 30_000, due_day_of_month: 12, linked_payment_id: "bill" }];
+  for (const reserveCents of [19_999, 20_000, 20_001]) {
+    const plan = evaluateLedger(state, AS_OF, { ...week, reserveCents,
+      expenseVariationMin: 0, expenseVariationMax: 0 });
+    assert.equal(plan.status, "ok");
+    assert.equal(plan.rows.length, 1);
+    assert.equal(plan.outcome.projectedLowCents, 20_000);
+    assert.equal(plan.outcome.belowReservePpm, reserveCents > 20_000 ? 1_000_000 : 0);
+    assert.equal(planningMarginCents(plan.outcome), 20_000 - reserveCents);
+  }
+  delete state.liabilities[0].linked_payment_id;
+  const separate = evaluateLedger(state, AS_OF, week);
+  assert.equal(separate.status, "ok");
+  assert.equal(separate.rows.length, 2);
+  assert.equal(separate.outcome.projectedLowCents, -10_000);
 });

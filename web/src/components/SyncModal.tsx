@@ -12,8 +12,9 @@ import { openBackup, sealBackup } from "@/lib/local-backup";
 import { parseLedgerState } from "@/lib/validate";
 import { PersistenceResult } from "@/lib/sync-state";
 import type { LedgerChangeOptions } from "@/lib/persistence";
-import { loadAssumptions } from "@/lib/assumptions-persistence";
-import { loadBudgetTargets } from "@/lib/budget-targets";
+import { encodeAssumptions } from "@/lib/assumptions";
+import { ASSUMPTIONS_STORAGE_KEY, loadAssumptions, parseSavedAssumptions } from "@/lib/assumptions-persistence";
+import { BUDGET_TARGETS_KEY, loadBudgetTargets } from "@/lib/budget-targets";
 import { resolveSettingsReview, LEDGER_STORAGE_KEY } from "@/lib/persistence";
 import { formatMoney } from "@/lib/money-format";
 import {
@@ -603,6 +604,9 @@ export function SyncModal({
       let indeterminate = false;
       try {
         const parsed = JSON.parse(event.target?.result as string);
+        const storage = browserStorage();
+        const priorSettings = parsed?.format ? storage?.getItem(ASSUMPTIONS_STORAGE_KEY) : null;
+        const priorTargets = parsed?.format ? storage?.getItem(BUDGET_TARGETS_KEY) : null;
         const backup = parsed?.format ? await openBackup(parsed, filePassword) : null;
         if (!isCurrent(id, controller)) return;
         const validated = parseLedgerState(backup ? backup.ledger : parsed);
@@ -612,10 +616,26 @@ export function SyncModal({
         // Validation happens before any replace. Both messages are cleared so an
         // older success cannot sit beside a rejection (or vice versa).
         const token = backup ? newSettingsReviewToken() : null;
-        if (backup && !window.confirm("Replace this browser’s ledger and settings with the encrypted backup? This disconnects the saved vault. Keep its ID, password and a copy of your data first. " + describeRecoveredSettings(backup.settings))) return;
+        if (backup) {
+          if (!parseSavedAssumptions(encodeAssumptions(backup.settings.assumptions)).ok) {
+            throw new Error("The backup contains unsupported financial settings.");
+          }
+          const { transactions, payments, bill_occurrences, liabilities, incomes } = validated.state;
+          const preview = `${transactions.length} transactions, ${incomes.length} income schedules, ${payments.length} bills, ${bill_occurrences.length} bill records, ${liabilities.length} debts.`;
+          if (!window.confirm([
+            "Replace this browser’s ledger and settings with the encrypted backup?",
+            preview, describeRecoveredSettings(backup.settings),
+            "This disconnects the saved vault. Keep its ID, password and a copy of your data first.",
+          ].join("\n\n"))) return;
+        }
         replacing = true;
         const applied = await onApplyState(validated.state, {
           settingsReview: token ? { action: "require", localFile: true, token, reason: "settings-pending" } : undefined,
+          replacementSettings: backup ? {
+            expectedRaw: priorSettings ?? null,
+            values: backup.settings.assumptions,
+            budget: { expectedRaw: priorTargets ?? null, values: backup.settings.budgetTargets },
+          } : undefined,
           expectedRaw,
           signal: controller.signal,
           requireLock: true,
@@ -628,18 +648,6 @@ export function SyncModal({
         setFilePassword("");
         setVaultId(randomVaultId());
         setPassphrase("");
-        if (backup && token) {
-          onSettingsRecovery({ status: "missing", reviewToken: token, message: "Backup restored. Review settings before spending." });
-          const result = await resolveSettingsReview({ token, apply: async () => {
-            const error = await onApplyRecoveredSettings(backup.settings);
-            return error ? { ok: false, error } : { ok: true };
-          } }, browserStorage());
-          if (!result.applied || !result.cleared) {
-            setErrorMessage("Ledger saved. Settings could not be confirmed. Reload and review before spending.");
-            return;
-          }
-          onSettingsRecovery({ status: "applied", message: "Recovered settings from encrypted backup." });
-        }
         setErrorMessage(null);
         setStatusMessage("Successfully imported ledger backup file!");
       } catch (err: unknown) {
@@ -876,7 +884,9 @@ export function SyncModal({
             <p className="text-muted">
               Close this dialog, then choose Export in Search and commands to save an unencrypted ledger file. Keep it private.
               Importing a valid file here replaces this ledger and clears unsaved values in any open form draft.
-              Plain exports omit settings. Encrypted Web backups include your saved forecast and budget settings.
+              Plain exports omit settings. Encrypted Web backups include your ledger, saved forecast and budget settings.
+              Both omit transfers, saved comparisons, merchant rules, drafts, account and vault access.
+              Export transfers separately from Money. That file is unencrypted.
               Use a unique password of at least 14 characters. A lost password cannot be recovered.
             </p>
             <label className="block">Web backup password

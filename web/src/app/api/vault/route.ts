@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { vaultJson } from "@/lib/vault-response";
 import { createVaultRecord, hashAuthToken, storageAvailable } from "@/lib/turso";
 import {
   isAuthToken,
@@ -9,7 +9,7 @@ import {
 } from "@/lib/vault-protocol";
 
 function unavailable() {
-  return NextResponse.json({ error: "STORAGE_UNAVAILABLE" }, { status: 503 });
+  return vaultJson({ error: "STORAGE_UNAVAILABLE" }, { status: 503 });
 }
 
 export async function POST(req: Request) {
@@ -17,12 +17,12 @@ export async function POST(req: Request) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "MALFORMED_JSON" }, { status: 400 });
+    return vaultJson({ error: "MALFORMED_JSON" }, { status: 400 });
   }
 
   const { vault_id, auth_token, ciphertext_b64, nonce_b64, kdf_salt_b64 } = body ?? {};
   if (!isValidVaultId(vault_id)) {
-    return NextResponse.json({ error: "INVALID_VAULT_ID" }, { status: 400 });
+    return vaultJson({ error: "INVALID_VAULT_ID" }, { status: 400 });
   }
   if (
     !isAuthToken(auth_token) ||
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     !isNonce(nonce_b64) ||
     !isSalt(kdf_salt_b64)
   ) {
-    return NextResponse.json({ error: "INVALID_VAULT_PAYLOAD" }, { status: 400 });
+    return vaultJson({ error: "INVALID_VAULT_PAYLOAD" }, { status: 400 });
   }
 
   if (!storageAvailable()) {
@@ -47,11 +47,11 @@ export async function POST(req: Request) {
       kdf_salt_b64,
     });
     if (!created) {
-      return NextResponse.json({ error: "VAULT_ALREADY_EXISTS" }, { status: 409 });
+      return vaultJson({ error: "VAULT_ALREADY_EXISTS" }, { status: 409 });
     }
-    return NextResponse.json({ success: true, vault_id, revision: 1 }, { status: 201 });
+    return vaultJson({ success: true, vault_id, revision: 1 }, { status: 201 });
   } catch {
     console.error("[vault] create failed");
-    return NextResponse.json({ error: "INTERNAL_ERROR" }, { status: 500 });
+    return vaultJson({ error: "INTERNAL_ERROR" }, { status: 500 });
   }
 }

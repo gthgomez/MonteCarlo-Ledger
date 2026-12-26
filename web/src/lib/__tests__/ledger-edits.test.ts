@@ -994,3 +994,43 @@ test("editing a monthly due day never charges the already-paid month again", () 
     (row: {date: string}) => row.date,
   ), ["2027-02-21"]);
 });
+
+test("a moved rent payment reopens once beside same-name rent, a partial debit and a refund", () => {
+  const day = "2027-03-01";
+  const march = "2027-03-15";
+  const draft = createStarterLedger({
+    asOf: day, balanceCents: 50000, bill: { name: "Rent", amountCents: 30000, dueDay: 15 },
+  });
+  assert.ok(draft.ok);
+  const bill = draft.state.payments[0];
+  draft.state.payments.push({ ...bill, id: "other-rent", amount_cents: 900 });
+  const moved = moveBillOccurrence(draft.state, bill.id!, march, "2027-03-18");
+  assert.ok(moved.ok);
+  const partial = recordCashflow(moved.state, {
+    date: day, kind: "Expense", amountCents: 1200, category: "Bills", description: "Rent",
+  });
+  assert.ok(partial.ok);
+  const refund = recordCashflow(partial.state, {
+    date: day, kind: "Income", amountCents: 500, category: "Refund", description: "Rent",
+  });
+  assert.ok(refund.ok);
+  // Neither a matching label nor a partial amount authorizes settling an occurrence.
+  const due = (s: LedgerState) => buildScenarioFromLedger(s, day, 61).events.map(
+    ({ date, amount_cents }: { date: string; amount_cents: number }) => [date, amount_cents],
+  );
+  const schedule = due(refund.state);
+  assert.deepEqual(schedule.slice(0, 2), [[march, -900], ["2027-03-18", -30000]]);
+  assert.equal(schedule.length, 4);
+  const paid = markBillOccurrencePaid(refund.state, bill.id!, march, day);
+  assert.ok(paid.ok);
+  assert.equal(paid.state.current_balance_cents, 19300);
+  assert.equal(due(paid.state).length, 3);
+  assert.deepEqual(markBillOccurrencePaid(paid.state, bill.id!, march, day), paid);
+  const id = paid.state.bill_occurrences[0].transaction_id!;
+  const reversed = deleteCashTransaction(paid.state, id);
+  assert.ok(reversed.ok);
+  assert.equal(reversed.state.current_balance_cents, 49300);
+  assert.deepEqual(reversed.state.transactions, refund.state.transactions);
+  assert.deepEqual(due(reversed.state), schedule);
+  assert.equal(deleteCashTransaction(reversed.state, id).ok, false);
+});

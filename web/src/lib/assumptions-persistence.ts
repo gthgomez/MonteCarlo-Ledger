@@ -1,18 +1,10 @@
-import { assumptionError, DEFAULT_ASSUMPTIONS, type Assumptions } from "./assumptions";
+import { ASSUMPTIONS_LOCK_NAME, ASSUMPTIONS_STORAGE_KEY, assumptionError, DEFAULT_ASSUMPTIONS, encodeAssumptions, type Assumptions } from "./assumptions";
 import {
   defaultLedgerLockManager,
   type LedgerLockManager,
 } from "./persistence";
 
-/** Stable key; the payload carries its own schema version. */
-export const ASSUMPTIONS_STORAGE_KEY = "montecarlo_financial_assumptions";
-
-/**
- * Separate shared-origin lock for financial settings. It is deliberately not the
- * ledger lock: settings writes must never queue behind or block ledger recovery,
- * and ledger writes must not be serialized with an unrelated settings edit.
- */
-export const ASSUMPTIONS_LOCK_NAME = "montecarlo-financial-settings-write";
+export { ASSUMPTIONS_LOCK_NAME, ASSUMPTIONS_STORAGE_KEY } from "./assumptions";
 
 export interface AssumptionsStorage {
   getItem(key: string): string | null;
@@ -252,7 +244,7 @@ export async function saveAssumptions(
     return { ok: false, reason: "failed", error: INVALID_SETTINGS };
   }
 
-  const encoded = JSON.stringify({ schemaVersion: 1, values: assumptions });
+  const encoded = encodeAssumptions(assumptions);
   const validated = parseSavedAssumptions(encoded);
   if (!validated.ok) return { ok: false, reason: "failed", error: INVALID_FOR_SAVING };
 

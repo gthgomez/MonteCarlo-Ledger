@@ -1,11 +1,11 @@
 // Feature identifiers are also consumed by Android. Update the generated Kotlin
 // copy with scripts/android-tiers.mjs when this contract changes.
 export const matrix = {
-  version: 1,
+  version: 2,
   free: ["history", "entry", "income", "bills", "debt", "budget", "estimate",
-    "warnings", "forecast90", "simulation", "purchase", "vault", "backup",
+    "warnings", "forecast90", "forecast730", "simulation", "purchase", "vault", "backup",
     "recovery", "export", "readSaved"],
-  plus: ["saveComparison", "stress", "payoff", "goals", "weeklyReview", "automation", "forecast730"],
+  plus: ["saveComparison", "stress", "payoff", "goals", "weeklyReview", "automation"],
   research: ["household", "retirement", "bank", "forecast3650"],
 };
 
@@ -39,6 +39,9 @@ export class AccountSession {
   // An authoritative empty response clears rights, not replay protection.
   private highestRevision = 0;
   private received = 0;
+  private requested = 0;
+  private clearedThrough = 0;
+  private lastResult = 0;
   private readonly elapsed: () => number;
   constructor(elapsed = () => performance.now()) { this.elapsed = elapsed; }
 
@@ -51,16 +54,23 @@ export class AccountSession {
 
   async restore(fetchVerified: () => Promise<Access | null>) {
     if (!this.account) return;
-    const epoch = ++this.epoch;
+    const epoch = this.epoch;
+    const request = ++this.requested;
     const started = this.elapsed();
     const access = await fetchVerified();
-    if (epoch !== this.epoch) return;
+    if (epoch !== this.epoch || request <= this.clearedThrough) return;
     if (!access) {
+      // Empty results have no revision. They may invalidate older requests,
+      // but must not erase a newer grant. Network failures never advance this fence.
+      if (request < this.lastResult) return;
+      this.clearedThrough = request;
+      this.lastResult = request;
       this.cache = null;
       return;
     }
     if (access.account !== this.account || !Number.isSafeInteger(access.revision) ||
         access.revision <= this.highestRevision) return;
+    this.lastResult = Math.max(this.lastResult, request);
     this.highestRevision = access.revision;
     this.cache = { ...access };
     this.received = started;

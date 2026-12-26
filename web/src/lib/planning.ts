@@ -316,3 +316,56 @@ export function householdResearch(plan: {
   }
   return annual;
 }
+
+/** A deposit is a condition, not a guaranteed calendar date. Compare waiting
+ * for that same deposit with spending on its expected date even if it is late.
+ * Only the first scheduled payday group moves. Posted transactions never do. */
+export function purchaseChoices(context: Context, cents: number) {
+  bounded(cents, 1);
+  const horizon = 90;
+  const base = schedule(context, horizon);
+  const until = addDaysIso(context.asOf, horizon - 1);
+  const scheduled = (e: LedgerScenarioEvent) =>
+    ledgerEventSource(e)?.kind === "scheduled-income" && e.amount_cents > 0;
+  const payday = base.events.filter(scheduled).map(e => e.date).sort()[0] ?? null;
+  function option(date: string | null, delay: number) {
+    if (date === null || date > until) return null;
+    const events: LedgerScenarioEvent[] = [];
+    for (const e of base.events) {
+      if (delay && e.date === payday && scheduled(e)) {
+        const moved = addDaysIso(e.date, delay);
+        if (moved <= until) events.push({ ...e, date: moved });
+      } else events.push(e);
+    }
+    events.push({ name: "Purchase", date, type: "expense", amount_cents: -cents });
+    return { start: date, ...summarize(context, base, events) };
+  }
+  const weekEnd = addDaysIso(context.asOf, 6);
+  const pendingWeek = payday && payday <= weekEnd ? {
+    start: context.asOf,
+    ...summarize(context, base, [
+      ...base.events.filter(e => e.date <= weekEnd && !scheduled(e)),
+      { name:"Purchase", date:context.asOf, type:"expense", amount_cents:-cents },
+    ]),
+  } : null;
+  return {
+    pendingWeek,
+    asOf: context.asOf, until, cents, reserve: context.reserve, revision: context.state.updated_at,
+    now: option(context.asOf, 0)!,
+    after: option(payday, 0),
+    nextMonth: option(addMonthsClamped(context.asOf, 1), 0)!,
+    beforeLatePay: option(payday, 3),
+    waitForLatePay: option(payday && addDaysIso(payday, 3), 3),
+  };
+}
+
+export function reviewDifferences(previous: Review, current: Review) {
+  const delta = changes(previous, current);
+  const until = reviewUntil(previous.date);
+  return { ...delta, lines: delta.lines.map(line => {
+    const day = line.label.slice(0, 10);
+    const group = !isIsoDate(day) ? "Opening balance" :
+      day < current.date ? "Left window" : day > until ? "Entered window" : "Schedule change";
+    return { ...line, group };
+  }) };
+}

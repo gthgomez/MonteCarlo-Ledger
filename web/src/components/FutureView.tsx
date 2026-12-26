@@ -5,7 +5,7 @@ import { cautiousAmountHeading, cautiousAmountShortName, quantilePlainName } fro
 import { addDaysIso, formatDateLabel } from "@/lib/dates";
 import { formatMoney, formatProbability } from "@/lib/money-format";
 import { formatCautiousSpend, spendingCaution } from "@/lib/present";
-import { type ModelOutcome } from "@/lib/scenarios";
+import { spendEstimateCents, type ModelOutcome } from "@/lib/scenarios";
 import type { TimelineRow } from "@/contract/engine";
 import { Explain, Notice } from "./ui";
 import { TimelineChart } from "./TimelineChart";
@@ -122,7 +122,7 @@ export function FutureView({
             </Notice>
           )}
 
-          {showGuidance && (
+          {showGuidance && spendEstimateCents(outcome) !== null && (
             <div className="rounded-xl border border-line bg-accent-soft p-3 sm:p-4">
               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">
                 {outcome.caution ? "Modeled margin after reserve" : cautiousAmountHeading(outcome.quantileNum, outcome.quantileDen)}
