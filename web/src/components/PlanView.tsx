@@ -294,6 +294,7 @@ function PlanBaseline({ base, showGuidance }: { base: ModelOutcome; showGuidance
 
 
 export function PlanView({
+  initialPurchaseCents,
   state,
   asOf,
   assumptions,
@@ -304,6 +305,7 @@ export function PlanView({
   saving,
   onRecordPurchase,
 }: {
+  initialPurchaseCents?: number;
   state: LedgerState;
   asOf: string;
   assumptions: Assumptions;
@@ -320,7 +322,9 @@ export function PlanView({
   onRecordPurchase?: (purchase: PurchaseToRecord) => void;
 }) {
   const [question, setQuestion] = useState<Question>("purchase");
-  const [purchaseAmount, setPurchaseAmount] = useState("350");
+  const [purchaseAmount, setPurchaseAmount] = useState(() =>
+    initialPurchaseCents === undefined ? "350" : formatDollarsInput(initialPurchaseCents)
+  );
   const [purchaseDateInput, setPurchaseDate] = useState<string | null>(null);
   const purchaseDate = purchaseDateInput ?? asOf;
   const purchaseCents = parseDollarsToCents(purchaseAmount);

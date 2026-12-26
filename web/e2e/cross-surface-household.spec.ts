@@ -145,7 +145,9 @@ test("an existing bill can be linked to a debt and survives reload", async ({ pa
   const details = page.getByText("See what is included", { exact: true });
   await details.focus();
   await details.press("Enter");
-  await expect(page.getByText(/Future income/)).toBeVisible();
+  await expect(details.locator("..").getByText("Feb 25, 2028 · Future income", { exact: true })).toBeVisible();
+  const upcoming = page.getByRole("heading", { name: "Coming up" }).locator("..");
+  await expect(upcoming.getByRole("listitem").filter({ hasText: "Future income" })).toContainText("$100.00");
   const before = await amount.innerText();
   await openSection(page, "Plan");
   await page.getByRole("tab", { name: /How do I pay off debt/ }).click();

@@ -1218,6 +1218,7 @@ export default function Home() {
       ledgerMatches: transactionSumCents(state.transactions) === state.current_balance_cents,
     });
     homeForecast = {
+      previewState: showGuidance && !savesPending && !privacy ? state : null,
       copy,
       warning: showGuidance ? warning : null,
       payDependent: !!outcome.incomeDependency,
@@ -1225,7 +1226,7 @@ export default function Home() {
       diagnosticCents: showGuidance && !outcome.incomeDependency && outcome.caution !== "sparse"
         && warning && safeSpendCents === null ? outcome.safeSpendCents : null,
       planningMargin: planningMarginCents(outcome),
-      nextPayday: rows.find((row) => row.source?.kind === "scheduled-income") ?? null,
+      nextPayday: rows.find((row) => row.source?.kind === "scheduled-income" && row.amount_cents > 0) ?? null,
       startingBalanceCents: outcome.startingBalanceCents,
       safeSpendCents,
       guidanceIssue,
@@ -1274,10 +1275,12 @@ export default function Home() {
       />
       <main id="content" tabIndex={-1} className="workspace-main space-y-4">
         <p className="sr-only" role="status" aria-live="polite">Showing the {SECTION_LABEL[section]} section.</p>
-        <div className="workspace-page-heading">
-          <h1>{SECTION_LABEL[section]}</h1>
-          <p>{SECTION_QUESTION[section]}</p>
-        </div>
+        {(section !== "home" || privacy) && (
+          <div className="workspace-page-heading">
+            <h1>{SECTION_LABEL[section]}</h1>
+            <p>{SECTION_QUESTION[section]}</p>
+          </div>
+        )}
         {privacy && (
           <Notice title="Privacy mode is on">Financial details are hidden on this screen. Use the eye button to show them again.</Notice>
         )}
@@ -1357,8 +1360,10 @@ export default function Home() {
               recentActivity={ledgerFreshness === "current" ? recentActivity : []}
               openStarter={openStarter}
               forecast={homeForecast}
-              onNavigate={navigate}
-              onRecordPurchase={ledgerFreshness === "current" ? () => navigate("money", {}) : undefined}
+              onNavigate={(next, amountCents) => navigate(next, amountCents ? { purchase: { amountCents, date: asOf } } : undefined)}
+              onRecordPurchase={ledgerFreshness === "current"
+                ? amountCents => navigate("money", amountCents ? { purchase: { amountCents, date: asOf } } : {})
+                : undefined}
               saving={savesPending}
               initialReserveCents={assumptions.reserveCents}
               createOwn={async (nextState, reserveCents) => {
@@ -1437,6 +1442,7 @@ export default function Home() {
           )}
           {section === "plan" && (
             <PlanView
+              initialPurchaseCents={purchaseToRecord?.amountCents}
               state={state}
               asOf={asOf}
               assumptions={assumptions}

@@ -50,7 +50,7 @@ function schedule({ state, asOf, reserve }: Context, days: number) {
   return base as { events: LedgerScenarioEvent[]; starting_balance_cents: number };
 }
 
-function summarize(context: Context, base: ReturnType<typeof schedule>, events: LedgerScenarioEvent[]) {
+function project(context: Context, base: ReturnType<typeof schedule>, events: LedgerScenarioEvent[]) {
   sortScenarioEvents(events);
   const rows = timelineRows({ ...base, events });
   const opening = base.starting_balance_cents;
@@ -60,7 +60,7 @@ function summarize(context: Context, base: ReturnType<typeof schedule>, events: 
     date: asOf,
     name: "Opening cash",
   });
-  return {
+  const summary = {
     low: low.balance_after_cents,
     date: low.date,
     cause: low.name,
@@ -69,6 +69,11 @@ function summarize(context: Context, base: ReturnType<typeof schedule>, events: 
     exhausted: opening <= 0 ? asOf : (rows.find((row) => row.balance_after_cents <= 0)?.date ?? null),
     end: rows.at(-1)?.balance_after_cents ?? opening,
   };
+  return { summary, rows };
+}
+
+function summarize(context: Context, base: ReturnType<typeof schedule>, events: LedgerScenarioEvent[]) {
+  return project(context, base, events).summary;
 }
 
 /** Vary only commitment timing. Income changes apply to scheduled checks due
@@ -317,45 +322,58 @@ export function householdResearch(plan: {
   return annual;
 }
 
-/** A deposit is a condition, not a guaranteed calendar date. Compare waiting
- * for that same deposit with spending on its expected date even if it is late.
- * Only the first scheduled payday group moves. Posted transactions never do. */
-export function purchaseChoices(context: Context, cents: number) {
+/** Shared by Home's live comparison and the saved decision summaries. Only
+ * the first scheduled payday group moves. Posted transactions never do. */
+export function purchaseSchedule(context: Context, cents: number, horizon = 90) {
   bounded(cents, 1);
-  const horizon = 90;
   const base = schedule(context, horizon);
   const until = addDaysIso(context.asOf, horizon - 1);
   const scheduled = (e: LedgerScenarioEvent) =>
     ledgerEventSource(e)?.kind === "scheduled-income" && e.amount_cents > 0;
-  const payday = base.events.filter(scheduled).map(e => e.date).sort()[0] ?? null;
-  function option(date: string | null, delay: number) {
-    if (date === null || date > until) return null;
+  // The ledger adapter already emits events in chronological order.
+  const payday = base.events.find(scheduled)?.date ?? null;
+  const delayed = payday && addDaysIso(payday, 3);
+  const delayedPayday = delayed && isIsoDate(delayed) ? delayed : null;
+  function option(date: string | null, late: boolean) {
+    if (date === null || !isIsoDate(date) || date < context.asOf || date > until) return null;
     const events: LedgerScenarioEvent[] = [];
     for (const e of base.events) {
-      if (delay && e.date === payday && scheduled(e)) {
-        const moved = addDaysIso(e.date, delay);
-        if (moved <= until) events.push({ ...e, date: moved });
+      if (late && e.date === payday && scheduled(e)) {
+        if (delayedPayday && delayedPayday <= until) events.push({ ...e, date: delayedPayday });
       } else events.push(e);
     }
-    events.push({ name: "Purchase", date, type: "expense", amount_cents: -cents });
-    return { start: date, ...summarize(context, base, events) };
+    const purchase: LedgerScenarioEvent = { name: "Purchase", date, type: "expense", amount_cents: -cents };
+    events.push(purchase);
+    const { summary, rows } = project(context, base, events);
+    // All events are materialized and sorted in place in contract order.
+    // Identify the injected expense by object identity, even with duplicate names.
+    return { summary: { start: date, ...summary }, rows, purchaseIndex: events.indexOf(purchase) };
   }
-  const weekEnd = addDaysIso(context.asOf, 6);
-  const pendingWeek = payday && payday <= weekEnd ? {
-    start: context.asOf,
-    ...summarize(context, base, [
-      ...base.events.filter(e => e.date <= weekEnd && !scheduled(e)),
-      { name:"Purchase", date:context.asOf, type:"expense", amount_cents:-cents },
-    ]),
-  } : null;
+  function pendingWeek() {
+    const weekEnd = addDaysIso(context.asOf, 6);
+    if (!payday || payday > weekEnd) return null;
+    return {
+      start: context.asOf,
+      ...summarize(context, base, [
+        ...base.events.filter(e => e.date <= weekEnd && !scheduled(e)),
+        { name: "Purchase", date: context.asOf, type: "expense", amount_cents: -cents },
+      ]),
+    };
+  }
+  return { opening: base.starting_balance_cents, until, payday, delayedPayday, option, pendingWeek };
+}
+
+/** Persist only decision summaries, never individual ledger rows. */
+export function purchaseChoices(context: Context, cents: number) {
+  const { until, payday, delayedPayday, option, pendingWeek } = purchaseSchedule(context, cents);
   return {
-    pendingWeek,
+    pendingWeek: pendingWeek(),
     asOf: context.asOf, until, cents, reserve: context.reserve, revision: context.state.updated_at,
-    now: option(context.asOf, 0)!,
-    after: option(payday, 0),
-    nextMonth: option(addMonthsClamped(context.asOf, 1), 0)!,
-    beforeLatePay: option(payday, 3),
-    waitForLatePay: option(payday && addDaysIso(payday, 3), 3),
+    now: option(context.asOf, false)!.summary,
+    after: option(payday, false)?.summary ?? null,
+    nextMonth: option(addMonthsClamped(context.asOf, 1), false)!.summary,
+    beforeLatePay: option(payday, true)?.summary ?? null,
+    waitForLatePay: option(delayedPayday, true)?.summary ?? null,
   };
 }
 
